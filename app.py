@@ -7,13 +7,15 @@ from forest import *
 from studio import Studio
 from guides import Guides
 from safety import Safety
+from writing_view import BookPaper,ViewOptions,SCALES
 import korean as ko
 from functools import partial
 
-class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
+class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety,ViewOptions):
     def __init__(self,store):
         super().__init__()
-        apply_theme(store.option('dark',False))
+        scale=store.option('uiPercent',100)
+        apply_theme(store.option('dark',False),scale if scale in SCALES else 100)
         self.store=store;self.workers=set();self.loading=True;self.eid=None;self.readonly=False
         self.setWindowIcon(QIcon(ico('logo',40)));self.setWindowTitle('스토리닷  '+VERSION+'   /   웹소설 집필실')
         self.setMinimumSize(1030,670);self.resize(1420,900)
@@ -31,37 +33,45 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
         shortcut(self,'Ctrl+Shift+D',self.switchTheme)
         shortcut(self,'Ctrl+G',self.bookSettings)
         self.focusBtn=btn('집중',self.focusMode,'focus',tip='집중 모드  F11')
-        menu=btn('',key='more',tip='작품과 설정')
+        menu=btn('더보기',tip='작품, 연결, 백업 및 설정')
         m=QMenu(self);menu.setMenu(m)
+        m.addAction('새 소설 쓰기    Ctrl+Shift+N',self.newBook)
         m.addAction('작품 정보',self.bookProfile)
-        m.addAction('튜토리얼 설정',self.tutorialSettings)
-        m.addAction('PC AI 간편 설치',self.setupLocal)
+        m.addAction('원고 가져오기',self.importText)
+        m.addAction('게시 전 점검',lambda:self.launchTool(self.publication))
         m.addSeparator()
         self.cloudAction=m.addAction('Google Drive와 외부 집필    Ctrl+Shift+Y',lambda:self.cloud.show())
         shortcut(self,'Ctrl+Shift+Y',lambda:self.cloud.show())
         self.phoneAction=m.addAction('휴대폰 연결    Ctrl+Shift+L',self.phoneConnect)
-        for t,cb in [('작가 도구  Ctrl+J',self.toolbox),('게시 전 점검',lambda:self.launchTool(self.publication)),('새 작품',self.newBook),('집필 목표와 연재 설정',self.bookSettings),('가져오기  (TXT, DOCX, HWPX, MD)',self.importText),('작품 전체 찾기  Ctrl+F',self.searchWork),('설정과 사전',self.library),('AI 설정',self.settingsAI),('모든 작품 백업',self.backup),('백업에서 사본 복원',self.restoreCopy),('사용 안내',self.help)]:
-            m.addAction(t,cb)
+        aiMenu=m.addMenu('AI 설정과 사용 기록')
+        for t,cb in [('PC AI 간편 설치',self.setupLocal),('키와 추론 설정',self.settingsAI),('문장 추천 설정',self.ideaSettings),('작품별 전송 설정',self.privacy),('API 사용 기록',self.logAI)]:
+            aiMenu.addAction(t,cb)
         m.addSeparator()
-        m.addAction('백업 관리 및 복원 검사',self.backupDesk)
-        m.addAction('비정상 종료 원고 복구',self.recoveryDesk)
+        m.addAction('모든 작품 백업',self.backup)
+        restore=m.addMenu('백업 관리와 복구')
+        restore.addAction('백업에서 사본 복원',self.restoreCopy)
+        restore.addAction('백업 관리 및 복원 검사',self.backupDesk)
+        restore.addAction('비정상 종료 원고 복구',self.recoveryDesk)
         m.addSeparator()
+        m.addAction('튜토리얼 설정',self.tutorialSettings)
+        m.addAction('사용 안내',self.help)
         m.addAction('스토리닷 정보',self.aboutStoryDot)
         self.leftSwitch=btn('',self.toggleLeft,'leftpanel',tip='회차 목록 열기 또는 접기  Ctrl+1')
         self.rightSwitch=btn('',self.toggleRight,'rightpanel',tip='오른쪽 노트 열기 또는 접기  Ctrl+2')
         self.leftOpen=store.option('leftOpen',True)
         self.rightOpen=store.option('rightOpen',True)
         brand=panel(box(iconlabel('logo',24),label('스토리닷','brand'),1,
-                        btn('',self.booksMenu,'book',tip='작품 목록 및 새 작품'),
-                        btn('',self.searchWork,'search',tip='작품 전체 찾기  Ctrl+F'),self.leftSwitch,
+                        btn('내 서재',self.booksMenu,'book',tip='작품 목록과 새 소설 쓰기'),self.leftSwitch,
                         pad=(15,0,8,0),gap=4))
         brand.setFixedWidth(self.left.width())
-        actions=panel(box(self.themeBtn,self.focusBtn,btn('',self.history,'clock',tip='이전 원고와 복원'),
+        actions=panel(box(self.themeBtn,self.focusBtn,
                       btn('내보내기',self.export,'export','primary'),menu,sep(True),self.rightSwitch,
                       pad=(5,0,6,0),gap=2))
         actions.setFixedWidth(self.right.width())
         top=panel(box(brand,sep(True),(self.tools,1),sep(True),actions,gap=0),'top')
         top.setFixedHeight(45)
+        self.brandPane=brand;self.actionPane=actions;self.toolTop=top
+        self.scaleControls()
         self.toolbar=panel(col(top,sep(),gap=0))
         self.backupWarning=panel(box(label('오늘 자동 백업 실패','accent'),label('저장 공간과 backups 폴더의 쓰기 권한을 확인하세요.'),1,
             btn('다른 위치에 백업',self.backup,role='outline'),btn('다시 시도',self.checkDailyBackup,role='primary'),pad=(14,3,14,3)),'top')
@@ -136,7 +146,7 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
         self.metrics={}
         goals=col(pad=(6,2,6,0),gap=6)
         self.goalEdit=btn('목표 설정',self.bookSettings,'target','goalEdit','작품별 집필 목표  Ctrl+G')
-        goals.addLayout(box(self.goalEdit,1,btn('',self.bookSettings,'sliders',tip='집필 목표와 연재 설정')))
+        goals.addLayout(box(self.goalEdit,1,btn('원고 기록',self.history,'clock',tip='이전 원고와 복원')))
         for key,name in [('daily','오늘'),('weekly','이번 주'),('manuscript','전체')]:
             number=label('','stat');bar=QProgressBar();bar.setTextVisible(False)
             bar.setAccessibleName(name+' 목표 진행률')
@@ -145,10 +155,12 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
             self.metrics[key]=(row,number,bar)
         details=btn('작품 정보',self.bookProfile,role='link')
         book=box(self.coverBtn,col(self.bookBtn,self.platform,box(self.info,1,details),gap=1),1,pad=(6,10,2,9),gap=10)
-        head=box(label('회차 목록','section'),1,btn('새 회차',self.addEp,'plus',tip='새 회차  Ctrl+N'),pad=(6,3,0,0),gap=1)
+        head=box(label('회차','section'),1,btn('가져오기',self.importText,role='link',tip='파일마다 새 회차로 가져오기'),btn('새 회차',self.addEp,'plus','outline','새 회차  Ctrl+N'),pad=(6,5,0,0),gap=5)
         foot=col(box(btn('설정과 사전',self.library,'book',tip='작품 설정과 사전  Ctrl+Shift+K'),1,btn('작가 도구',self.toolbox,role='link',tip='작가 도구  Ctrl+J'),gap=0),
                  sep(),goals,box(self.day,1,pad=(6,3,0,4)),gap=6)
-        f=panel(col(book,sep(),head,(self.chapters,1),foot,pad=(10,8,10,10),gap=5),'left')
+        self.newNovel=btn('＋  새 소설 쓰기',self.newBook,role='create',tip='새 소설 쓰기  Ctrl+Shift+N')
+        self.newNovel.setAccessibleName('새 소설 쓰기')
+        f=panel(col(self.newNovel,book,sep(),head,(self.chapters,1),foot,pad=(10,12,10,10),gap=5),'left')
         f.setFixedWidth(212)
         return f
     def chapterMenu(self,pos):
@@ -165,17 +177,31 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
         self.tabs=QStackedWidget();self.tabBtns=[]
         self.cardView,self.cardList=scroll()
         self.allToggle=btn('전체',self.library,role='link')
-        self.cardPane=panel(col(box(label('관련 설정','section'),1,self.allToggle,btn('',self.cardEdit,'plus','flat','새 설정 추가'),pad=(16,8,12,0)),self.cardView,gap=0),'side')
+        self.addMemoBtn=btn('메모 추가',lambda:self.cardEdit(kind='메모'),'plus','outline')
+        self.organizeBtn=btn('메모 자동 정리',self.organizeMemos,role='outline')
+        self.cardPane=panel(col(box(label('관련 설정','section'),1,self.allToggle,btn('',self.cardEdit,'plus','flat','새 설정 추가'),pad=(16,8,12,0)),
+                                box((self.addMemoBtn,1),(self.organizeBtn,1),pad=(14,7,14,6)),self.cardView,gap=0),'side')
         self.tabs.addWidget(self.cardPane)
-        self.proofView,self.proofList=scroll();self.proofStatus=label('','muted',True)
-        self.tabs.addWidget(panel(col(box(self.proofStatus,1,btn('',self.proofOptions,'settings',tip='교정 옵션'),pad=(16,10,12,0)),self.proofView,box(btn('사전 등록',lambda:self.cardEdit(kind='사전'),role='outline'),btn('일괄 검토',self.allHints,'check','primary'),pad=(12,8,12,12)),gap=0),'side'))
+        self.proofView,self.proofList=scroll();self.proofStatus=label('','proofSummary',True)
+        self.proofList.setContentsMargins(14,0,14,8)
+        self.dictionaryBtn=btn('교정 사전',lambda:self.library('사전'),role='outline',tip='이 작품의 사전 등록과 제안 제외 관리')
+        self.batchProofBtn=btn('일괄 검토',self.allHints,'check','primary')
+        self.dictionaryNote=label('','muted',True)
+        self.dictionaryNote.setContentsMargins(14,6,14,0)
+        self.dictionaryTimer=QTimer(self);self.dictionaryTimer.setSingleShot(True)
+        self.dictionaryTimer.timeout.connect(self.dictionaryHelp)
+        self.dictionaryHelp()
+        self.tabs.addWidget(panel(col(
+            box(self.proofStatus,1,btn('',self.proofOptions,'settings',tip='교정 옵션'),pad=(16,6,12,6)),sep(),
+            self.proofView,sep(),self.dictionaryNote,
+            box(self.dictionaryBtn,self.batchProofBtn,pad=(12,8,12,12)),gap=0),'side'))
         self.tabs.addWidget(self.initAI())
         self.refStack=[];self.refId=None;self.refVersion=None
         self.pinPreview=QCheckBox('고정')
         self.previewTitle=label('','bold',True)
         self.pv=QTextEdit();self.pv.setReadOnly(True);self.pv.setObjectName('preview')
         self.tabs.addWidget(panel(col(box(btn('',lambda:self.tabs.setCurrentIndex(0),'back',tip='돌아가기'),self.previewTitle,1),box(btn('참조 변경',self.lookup),btn('뒤로',self.refBack),1,self.pinPreview),self.pv,pad=10),'side'))
-        for i,s in enumerate(['기억','교정','AI 보조']):
+        for i,s in enumerate(['작품 설정','교정','AI 보조']):
             b=btn(s,partial(self.showPanel,i),role='tab')
             b.setCheckable(True);b.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed);self.tabBtns.append(b)
         self.tabBtns[0].setChecked(True);self.tabs.currentChanged.connect(self.setTab)
@@ -188,7 +214,8 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
         self.title=field('','회차 제목');self.title.setObjectName('title');self.title.setClearButtonEnabled(False)
         self.title.setFixedHeight(41);self.title.returnPressed.connect(lambda:self.editor.setFocus())
         self.title.textChanged.connect(self.dirty)
-        self.editor=Paper();self.editor.setPlaceholderText('첫 문장을 적어 보세요.')
+        self.editor=BookPaper();self.editor.setPlaceholderText('첫 문장을 적어 보세요.')
+        self.initView()
         self.editor.textChanged.connect(self.dirty);self.editor.changed.connect(self.dirty)
         self.editor.cursorPositionChanged.connect(self.caret.start)
         self.editor.selectionChanged.connect(self.caret.start)
@@ -209,9 +236,10 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
         self.buildSentence()
         self.previousBtn=btn('이전 화',self.previous,'split',tip='이전 회차와 나란히 보기')
         self.memoBtn=btn('메모',self.memoDialog,'memo',tip='이번 화 메모  Ctrl+Shift+M')
+        self.findBtn=btn('찾기',self.searchWork,'search',tip='작품 전체 찾기  Ctrl+F')
         self.tools=panel(box(btn('',self.editor.undo,'undo',tip='되돌리기  Ctrl+Z'),
                           btn('',self.editor.redo,'redo',tip='다시 실행  Ctrl+Y'),sep(True),
-                          self.faces,self.textSize,1,self.ideaToggle,self.previousBtn,self.memoBtn,
+                          self.faces,self.textSize,1,self.findBtn,self.previousBtn,self.memoBtn,sep(True),self.ideaToggle,
                           pad=(12,0,12,0),gap=5),'tool')
         self.count=label('','bold');self.excl=label('','muted');self.goal=btn('회차 목표',self.bookSettings,role='goal',tip='회차 목표 변경  Ctrl+G');self.bar=QProgressBar();self.bar.setTextVisible(False);self.bar.setFixedWidth(78)
         self.selection=label('','muted')
@@ -230,43 +258,36 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
         self.exitFocus=btn('집중 해제',self.focusMode,'focus',tip='집중 모드 나가기  F11')
         footer=panel(col(sep(),box(self.exitFocus,self.saveIcon,self.saved,sep(True),self.count,self.excl,self.selection,1,self.phoneBadge,
                                  self.bar,self.goal,pad=(16,8,16,9),gap=8),gap=0),'foot')
-        self.article=col(box(self.episode,sep(True),self.stage,1,self.cloudBadge,self.cloudNow,gap=9),
+        self.episodeBar=box(self.episode,sep(True),self.stage,self.viewBtn,1,gap=9)
+        self.driveBar=box(1,self.cloudBadge,self.cloudNow,gap=9)
+        self.writingHeader=box(self.episodeBar,self.driveBar,gap=9)
+        self.article=col(self.writingHeader,
                          box((self.title,1),self.cloudMode,gap=9),sep(),
-                         (self.editor,1),self.ideaPanel,gap=8,pad=(40,24,40,12))
+                         (self.editor,1),self.pageBar,self.ideaPanel,gap=8,pad=(40,24,40,12))
         return panel(col(self.article,footer,gap=0),'main')
     def setFontStyle(self,*args):
         face=self.faceMap[self.faces.currentText()]
-        self.editor.setStyleSheet(f"QTextEdit#paper {{font-family:'{face}'; font-size:{self.textSize.value()}px;}}")
+        px=round(self.textSize.value()*self.uiPercent/100)
+        self.editor.setStyleSheet(f"QTextEdit#paper {{font-family:'{face}'; font-size:{px}px;}}")
+        self.editor.reflow()
         if not self.loading:self.store.put('face',self.faces.currentText());self.store.put('px',self.textSize.value())
     def resizeEvent(self,e):
         super().resizeEvent(e)
         if hasattr(self,'tools') and hasattr(self,'leftOpen'):self.layoutPanes()
     def layoutPanes(self):
-        left=self.leftOpen and not self.full
-        right=self.rightOpen and not self.full
-        self.left.setVisible(left);self.right.setVisible(right)
-        narrow=self.width()<1140
-        self.previousBtn.setText('' if narrow else '이전 화')
-        self.memoBtn.setText('' if narrow else '메모')
-        width=self.width()-self.left.width()*left-self.right.width()*right
-        pad=max(24,(width-734)//2)
-        self.article.setContentsMargins(pad,17 if self.height()<740 else 26,pad,10)
-        self.bar.setFixedWidth(44 if width<630 else 78)
-        self.toolbar.setVisible(not self.full)
-        self.exitFocus.setVisible(self.full)
-        self.excl.setVisible(width>=575 or not self.editor.textCursor().hasSelection())
+        self.viewLayout()
         if self.full!=getattr(self,'_focusLayout',False):
             self._focusLayout=self.full
             self.ideaToggle.setChecked(self.store.option('sentenceBarFocus' if self.full else 'sentenceBar',not self.full))
     def toggleLeft(self):
-        self.leftOpen=not self.leftOpen if not self.full else True
+        self.recentPane='left';self.leftOpen=self.left.isHidden() or self.full
         self.full=False;self.store.put('leftOpen',self.leftOpen);self.layoutPanes()
     def toggleRight(self):
-        self.rightOpen=not self.rightOpen if not self.full else True
+        self.recentPane='right';self.rightOpen=self.right.isHidden() or self.full
         self.full=False;self.store.put('rightOpen',self.rightOpen);self.layoutPanes()
     def showPanel(self,i):
         if i in (0,1,2):self.guide(('memory','proof','assist')[i])
-        if self.full or not self.rightOpen:self.toggleRight()
+        if self.full or self.right.isHidden():self.toggleRight()
         if i==self.tabs.currentIndex():self.setTab(i)
         else:self.tabs.setCurrentIndex(i)
     def focusMode(self):
@@ -282,9 +303,11 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
         """Refresh from committed state. Never flush the outgoing editor here."""
         self.loading=True;self.ver+=1
         oldbook=getattr(self,'bid',None)
+        self.paidTimer.stop();self.paidEdit=None
         self.ep=self.store.ep(e);self.eid=e;self.bid=self.ep['book'];self.book=self.store.book(self.bid)
         self.refSelections=[]
         if oldbook!=self.bid:
+            self.endPaidIdeas()
             if oldbook is not None:self.finishSession()
             self.query.clear();self.aiView.clear();self.jumpProof.hide();self.applyBtn.setEnabled(False);self.keepBtn.setEnabled(False)
         self.modelChanged()
@@ -313,7 +336,12 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
         it.setData(Qt.AccessibleTextRole,description)
     def lock(self):
         self.readonly=self.stage.currentText()=='발행';self.title.setReadOnly(self.readonly);self.editor.setReadOnly(self.readonly)
+        if self.readonly:self.endPaidIdeas()
         self.episode.setText(f"제{self.ep['pos']}화"+('    /    발행본 잠금' if self.readonly else ''))
+        self.fitWritingHeader()
+        self.batchProofBtn.setEnabled(not self.readonly)
+        for row in getattr(self,'proofRows',{}).values():
+            row.apply.setEnabled(row.hint.actionable and not self.readonly)
     def changeState(self,*a):
         if self.loading:return
         state=self.stage.currentText()
@@ -422,6 +450,7 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
             self.lastBlock=c.blockNumber()
             if self.tabs.currentIndex()==0:self.drawCards()
     def reindex(self):
+        self.dictionaryHelp()
         self.cards=self.store.cards(self.bid);self.usable=ko.active(self.cards,self.ep['pos'])
         self.names=ko.Names(self.usable);self.before={}
         for r in self.eps[:self.ep['pos']-1]:
@@ -452,8 +481,9 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
             if self.phoneLink.pair and self.phoneLink.pair.device and not ask(self,'휴대폰에서 PC 저장 완료를 확인하셨나요? 종료하면 연결이 끊깁니다.'):
                 e.ignore();return
             self.phoneLink.reject()
+        self.endPaidIdeas()
         self.cloud.stop()
-        self.kiwiTimer.stop();self.ideaTimer.stop();self.calendar.stop();self.finishSession()
+        self.kiwiTimer.stop();self.ideaTimer.stop();self.pcTimer.stop();self.calendar.stop();self.finishSession()
         if self.workers:
             e.ignore();self.note('작업 종료 후 닫습니다');self.setEnabled(False);QTimer.singleShot(300,self.close);return
         self.store.db.close();e.accept()
@@ -480,13 +510,22 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
                         '장소':('pin','#728154'),'아이템':('box','#846793'),
                         '세계관':('book','#877244'),'사건':('clock','#506b9b')}.get(c['kind'],('memo',INK))
             kind=iconlabel(symbol,15,hue);kind.setToolTip(c['kind'])
-            top=box(kind,(label(c['name'],'bold',True),1),label(c['kind'],'amber' if c['kind']=='복선' else 'badge'),btn(info or '등장 기록',partial(self.appearances,c),role='ref',tip='모든 등장 기록 보기'),
+            heading=label(c['name'],'bold',True)
+            if c['kind']=='메모':
+                heading.setText(heading.fontMetrics().elidedText(c['name'],Qt.ElideRight,148))
+                heading.setToolTip(c['name'])
+            activity=[] if c['kind']=='메모' else [btn(info or '등장 기록',partial(self.appearances,c),role='ref',tip='모든 등장 기록 보기')]
+            badge=c['kind']
+            if badge=='메모' and c['folder']:badge=c['folder'][:5]+' 메모'
+            top=box(kind,(heading,1),label(badge,'amber' if c['kind']=='복선' else 'badge'),*activity,
                     btn('',partial(self.cardEdit,c),'pen',tip='설정 편집'),gap=5)
             line=col(top,gap=5,pad=(0,10,0,11))
             if c['detail']:line.addWidget(label(c['detail'][:165]+('…' if len(c['detail'])>165 else ''),'detail',True))
             if c['known']:line.addWidget(label('공개  '+c['known'],'muted',True))
             if c['target']:line.addWidget(label(f"{c['target']}화 회수 예정",'accent'))
             row=box(gap=7)
+            if c['kind']=='메모':
+                row.addWidget(btn('삭제',partial(self.moveMemo,c),role='ref',tip='메모 삭제'))
             if hits:row.addWidget(btn('위치 찾기',partial(self.nextHit,k),role='ref'))
             row.addStretch()
             if k in self.before:
@@ -495,7 +534,7 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
             if row.count()>1:line.addLayout(row)
             layout.addWidget(panel(line,'card'))
         layout.addSpacing(10)
-        layout.addWidget(btn('복선 또는 메모 추가',lambda:self.cardEdit(kind='복선'),'plus'))
+        layout.addWidget(btn('복선 추가',lambda:self.cardEdit(kind='복선'),'plus'))
         self.cardView.verticalScrollBar().setValue(value)
     def nextHit(self,k):
         hits=self.names.find(self.editor.toPlainText()).get(k,[])
@@ -537,33 +576,82 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
             else:self.previewTitle.setText('근거 문장 변경됨 / 확인 필요')
         self.showPanel(3);self.pv.ensureCursorVisible()
     def paintHints(self):
-        self.hints=[h for h in ko.merge(self.fast,self.slow) if (h.raw,h.kind) not in self.ignored]
-        marks=[];t=self.editor.toPlainText()
+        # A background check may have started before a dictionary entry was saved.
+        slow=ko.allowed_hints(self.slow,self.usable)
+        self.hints=[h for h in ko.merge(self.fast,slow) if (h.raw,h.kind) not in self.ignored]
+        marks=[];t=self.editor.toPlainText();last=offset=0
         for h in self.hints:
-            m=QTextEdit.ExtraSelection();m.cursor=cursor(self.editor,h.start,h.end)
+            offset+=units(t[last:h.start]);last=h.start
+            c=self.editor.textCursor();c.setPosition(offset)
+            c.setPosition(offset+units(h.raw),QTextCursor.KeepAnchor)
+            m=QTextEdit.ExtraSelection();m.cursor=c
             m.format.setUnderlineStyle(QTextCharFormat.WaveUnderline);m.format.setUnderlineColor(QColor('#d76647' if h.actionable else '#aa883c'))
             m.format.setToolTip(h.kind+'  '+(h.fix or h.reason));marks.append(m)
         self.editor.setExtraSelections(marks)
         self.tabBtns[1].setText('교정'+(f'  {len(marks)}' if marks else ''))
         if self.tabs.currentIndex()==1:self.drawProof()
+    def proofRow(self,h):
+        row=frame('card');row.hint=h
+        row.pair=ProofPair(h)
+        row.pair.setToolTip(html.escape(h.kind+' / '+h.reason+'\n클릭하면 원고에서 위치를 표시합니다.'))
+        row.apply=btn('적용',lambda:self.applyHint(row.hint),role='proofApply')
+        row.apply.setVisible(h.actionable)
+        def locate():
+            if row.hint in self.hints:self.select(row.hint.start,row.hint.end)
+        row.pair.locate.connect(locate)
+        row.locate=btn((h.kind if h.actionable else '위치 보기')+' ',locate,'locate','proofLocate','원고에서 위치 보기')
+        row.locate.setLayoutDirection(Qt.RightToLeft)
+        row.ignore=btn('이번 화 무시',lambda:self.ignore(row.hint),role='proofMinor')
+        row.never=btn('교정 사전에 저장',lambda:self.neverSuggest(row.hint),role='proofMinor',
+                      tip='교정 사전에 저장하고 이 작품의 모든 회차에서 이 수정안을 제외합니다.')
+        row.never.setVisible(self.canExclude(h))
+        details=[]
+        if not h.actionable:
+            reason=h.reason if h.kind=='문장부호' else f'‘{h.raw}’ / {h.reason}'
+            explanation=label(reason,'muted',True);explanation.setContentsMargins(3,0,3,0)
+            details.append(explanation)
+        divider=sep(True);divider.setFixedHeight(12);divider.setVisible(self.canExclude(h))
+        row.setLayout(col(box((row.pair,1),(row.locate,0,Qt.AlignTop),pad=(3,0,0,0)),*details,
+                          box(row.ignore,divider,row.never,1,row.apply,gap=6),gap=5,pad=(0,9,0,10)))
+        return row
     def drawProof(self):
-        layout=self.proofList;clear(layout)
-        s=('Kiwi 사용 불가 / '+self.proofError if self.proofError else '로컬 검사' if self.useKiwi else '기본 규칙')
-        self.proofStatus.setText(f'검토할 표현 {len(self.hints)}개\n{s}')
-        if not self.hints:layout.addWidget(label('현재 표시할 제안이 없습니다.','muted',True))
-        for h in self.hints[:80]:
-            title=h.raw+('  →  '+h.fix if h.actionable else '')
-            act=btn('적용',partial(self.applyHint,h),role='link');act.setEnabled(h.actionable and not self.readonly)
-            line=col(box(label(h.kind,'badge'),1,btn('위치',partial(self.select,h.start,h.end),role='link')),label(title,'bold',True),label(h.reason,'muted',True),box(btn('이번 화 무시',partial(self.ignore,h),role='link'),1,act),pad=10)
-            layout.addWidget(panel(line,'card'))
-        if len(self.hints)>80:layout.addWidget(label('앞의 80개만 표시합니다. 원고 밑줄에서는 모두 확인할 수 있습니다.','muted',True))
+        layout=self.proofList
+        count=sum(h.actionable for h in self.hints)
+        review=len(self.hints)-count
+        summary='     '.join(text for n,text in [(count,f'수정안 {count}개'),(review,f'직접 확인 {review}개')] if n)
+        if self.proofError:summary=(summary+'\n' if summary else '')+'추가 검사 불가 / '+self.proofError
+        self.proofStatus.setText(summary or '교정 목록')
+        self.proofStatus.setToolTip('로컬 검사' if self.useKiwi else '기본 규칙')
+        if not hasattr(self,'proofRows'):
+            self.proofRows={}
+            self.proofExtra=label('','muted',True);layout.addWidget(self.proofExtra)
+        wanted=self.hints[:80]
+        keep=set(wanted)
+        bar=self.proofView.verticalScrollBar()
+        position=bar.value() if getattr(self,'proofEpisode',None)==self.eid else 0
+        self.proofEpisode=self.eid
+        for h in list(self.proofRows):
+            if h not in keep:
+                row=self.proofRows.pop(h)
+                layout.removeWidget(row);row.hide();row.deleteLater()
+        for i,h in enumerate(wanted):
+            row=self.proofRows.get(h)
+            if row is None:
+                row=self.proofRows[h]=self.proofRow(h)
+                layout.insertWidget(i,row);row.show()
+            row.apply.setEnabled(h.actionable and not self.readonly)
+        note=('현재 표시할 제안이 없습니다.' if not self.hints else
+              '앞의 80개만 표시합니다. 원고 밑줄에서는 모두 확인할 수 있습니다.' if len(self.hints)>80 else '')
+        self.proofExtra.setText(note);self.proofExtra.setVisible(bool(note))
+        layout.activate()
+        bar.setValue(position)
     def proofOptions(self):
         self.guide('proofOptions')
         d,l=dialog(self,'교정 설정',400);opts=[]
         for k,t,v in [('kiwi','Kiwi 오프라인 오타와 띄어쓰기 검사',self.useKiwi),('dialog','대화문은 표기 교정에서 제외',self.skipdialog),('style','긴 문장과 반복된 어미 표시',self.style)]:
             cb=QCheckBox(t);cb.setChecked(v);opts.append((k,cb));l.addWidget(cb)
         l.addWidget(label('대사와 고유명사는 제안만 합니다. 직접 등록한 자동 교체는 공백이나 Enter 입력 시 실행됩니다.','muted',True))
-        l.addLayout(endrow(d,'적용',btn('무시 초기화',self.ignored.clear)))
+        l.addLayout(endrow(d,'적용',btn('이번 화 무시 초기화',self.ignored.clear)))
         if d.exec():
             for k,cb in opts:self.store.put(k,cb.isChecked())
             self.useKiwi,self.skipdialog,self.style=[cb.isChecked() for _,cb in opts]
@@ -575,8 +663,10 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
         for h in self.hints:
             if h.start<=pos<=h.end:
                 menu.addSeparator()
-                if h.actionable and not self.readonly:menu.addAction('교정   '+h.raw+' → '+h.fix,partial(self.applyHint,h))
-                menu.addAction('이번 화에서 무시',partial(self.ignore,h));menu.addAction('작품 사전에 보호 등록',lambda:self.cardEdit(kind='사전',name=h.raw));break
+                if h.actionable and not self.readonly:menu.addAction('교정   '+proofWord(h.raw)+' → '+proofWord(h.fix),partial(self.applyHint,h))
+                menu.addAction('이번 화에서 무시',partial(self.ignore,h))
+                if self.canExclude(h):menu.addAction('교정 사전에 저장하고 이 작품에서 제안 제외',partial(self.neverSuggest,h))
+                menu.addAction('작품 사전에 보호 등록',lambda:self.cardEdit(kind='사전',name=h.raw));break
         if selected:
             menu.addSeparator();menu.addAction('인물로 등록',lambda:self.cardEdit(name=selected[:40]))
             menu.addAction('복선으로 기록',lambda:self.cardEdit(kind='복선',name=selected[:35]))
@@ -592,11 +682,79 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
         menu.exec(self.editor.viewport().mapToGlobal(pt))
     def ignore(self,h):
         self.ignored.add((h.raw,h.kind));self.paintHints()
+    def dictionaryHelp(self):
+        self.dictionaryTimer.stop()
+        self.dictionaryNote.setToolTip('')
+        self.dictionaryNote.setText('사전에 저장하면 이 작품의 모든 회차에서 해당 제안을 숨깁니다.')
+    @staticmethod
+    def canExclude(h):
+        # A lone particle or a run of spaces would silence unrelated sentences.
+        return bool(h.actionable and h.raw.strip() and h.fix.strip() and h.kind!='조사')
+    def neverSuggest(self,h):
+        if not self.canExclude(h) or self.editor.composing or h not in self.hints:return
+        text=self.editor.toPlainText()
+        if text[h.start:h.end]!=h.raw:return
+        try:
+            if ko.suggestion_key(h.raw,h.fix) not in ko.exclusions(self.store.cards(self.bid)):
+                self.store.card(self.bid,dict(kind='사전',name=h.raw,detail=h.fix,status=ko.EXCLUDE))
+        except Exception as exc:
+            msg(self,'교정 사전에 저장하지 못했습니다.\n'+str(exc));return
+        self.cards=self.store.cards(self.bid);self.usable=ko.active(self.cards,self.ep['pos'])
+        self.fast=ko.hints(text,self.usable,self.skipdialog,self.style)
+        self.paintHints()
+        if self.ideaSource.currentIndex()==0:
+            self.ideaKey=None;self.refreshIdea()
+        pair=h.raw+' → '+h.fix
+        note=self.dictionaryNote
+        short=note.fontMetrics().elidedText(pair,Qt.ElideMiddle,max(140,self.right.width()-42))
+        note.setText(short+'\n교정 사전에 저장했습니다. 이 작품 전체에서 제외됩니다.')
+        note.setToolTip(pair)
+        self.dictionaryTimer.start(5500)
+        if not note.isVisible():
+            from html import escape
+            QToolTip.showText(QCursor.pos(),escape(note.text()),self.editor)
     def applyHint(self,h):
-        if self.readonly or h not in self.hints or not h.actionable:return
-        c=cursor(self.editor,h.start,h.end)
-        if c.selectedText()!=h.raw:return
-        c.insertText(h.fix);self.editor.setTextCursor(c);self.refresh()
+        self.applyCorrections([h])
+    def applyCorrections(self,changes,batch=False):
+        if not changes or self.readonly or self.editor.composing:return
+        active=set(self.hints)
+        text=self.editor.toPlainText()
+        edits=sorted(changes,key=lambda h:h.start,reverse=True)
+        limit=len(text)
+        for h in edits:
+            if h not in active or not h.actionable or h.end>limit or text[h.start:h.end]!=h.raw:return
+            limit=h.start
+        if batch:self.store.snap(self.eid,'일괄 교정 전')
+        # textChanged invalidates the old analysis synchronously. Keep unaffected
+        # results usable while the next morphological check runs.
+        def rebase(old):
+            for edit in edits:
+                if old is None:break
+                old=old.after_edit(edit)
+            return old
+        retained=[m for old in self.slow if (m:=rebase(old)) is not None]
+        c=self.editor.textCursor()
+        c.beginEditBlock()
+        try:
+            for h in edits:
+                start=units(text[:h.start])
+                c.setPosition(start);c.setPosition(start+units(h.raw),QTextCursor.KeepAnchor)
+                c.insertText(h.fix)
+        finally:c.endEditBlock()
+        if not batch:self.editor.setTextCursor(c)
+        if getattr(self,'proofEpisode',None)==self.eid:
+            shifted={}
+            for old,row in self.proofRows.items():
+                new=rebase(old)
+                if new is None:
+                    self.proofList.removeWidget(row);row.hide();row.deleteLater()
+                else:
+                    row.hint=new;shifted[new]=row
+            self.proofRows=shifted
+        self.slow=retained
+        self.recheck.stop()
+        if batch:self.flush()
+        self.refresh()
     def allHints(self):
         self.guide('allHints')
         if self.readonly:return msg(self,'발행한 원고는 잠겨 있습니다.')
@@ -605,21 +763,14 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety):
         if not hints:return msg(self,'적용할 수정안이 없습니다.')
         d,l=dialog(self,'선택한 표현만 교정',630,490);lst=QListWidget()
         for h in hints:
-            it=item(lst,f'{h.kind}     {h.raw}   →   {h.fix}',h);it.setCheckState(Qt.Unchecked)
+            it=item(lst,f'{h.kind}     {proofWord(h.raw)}   →   {proofWord(h.fix)}',h);it.setCheckState(Qt.Unchecked)
         def check():
             for i in range(lst.count()):lst.item(i).setCheckState(Qt.Checked)
         l.addWidget(lst);l.addLayout(endrow(d,'선택 적용',btn('모두 선택',check)))
         if d.exec():
-            self.store.snap(self.eid,'일괄 교정 전')
-            cur=self.editor.textCursor();cur.beginEditBlock()
-            for i in reversed(range(lst.count())):
-                h=hints[i]
-                if lst.item(i).checkState()==Qt.Checked:
-                    c=cursor(self.editor,h.start,h.end)
-                    if c.selectedText()==h.raw:c.insertText(h.fix)
-            cur.endEditBlock();self.flush();self.refresh()
+            self.applyCorrections([h for i,h in enumerate(hints) if lst.item(i).checkState()==Qt.Checked],batch=True)
     def help(self):
-        msg(self,'작품 목록에서 새 작품을 시작하세요. 왼쪽 회차를 오른쪽 클릭하면 순서를 바꿀 수 있습니다.\n\n원고의 이름이나 문장을 선택하고 오른쪽 클릭해 인물, 복선, 사전으로 등록하세요. 기억 탭에 나온 언급은 실제 등장 여부를 직접 확인하세요.\n\nCtrl+J   작가 도구    Ctrl+Shift+P   게시 전 점검\nCtrl+S   판본 저장      Ctrl+N   새 회차\nCtrl+F   전체 찾기       Ctrl+E   내보내기\nF7   교정      F11   집중 모드\nCtrl+Shift+R   문장 추천 열기 또는 접기\nCtrl+1   회차 목록      Ctrl+2   오른쪽 노트\nCtrl+G   목표 설정      Ctrl+Shift+D   다크 모드 전환\n\n저장 위치  '+str(self.store.home)+'\n매일 첫 실행 때 백업합니다. 다른 드라이브에도 정기적으로 백업하세요.','스토리닷  '+VERSION)
+        msg(self,'왼쪽 위 새 소설 쓰기(Ctrl+Shift+N)로 시작하세요. 왼쪽 회차를 오른쪽 클릭하면 순서를 바꿀 수 있습니다.\n\n원고의 이름이나 문장을 선택하고 오른쪽 클릭해 인물, 복선, 사전으로 등록하세요. 작품 설정 탭에 나온 언급은 실제 등장 여부를 직접 확인하세요.\n\nCtrl+J   작가 도구    Ctrl+Shift+P   게시 전 점검\nCtrl+S   판본 저장      Ctrl+N   새 회차\nCtrl+F   전체 찾기       Ctrl+E   내보내기\nF7   교정      F11   집중 모드\nCtrl+Shift+R   문장 추천 열기 또는 접기\nCtrl+1   회차 목록      Ctrl+2   오른쪽 노트\nCtrl+G   목표 설정      Ctrl+Shift+D   다크 모드 전환\n\n저장 위치  '+str(self.store.home)+'\n매일 첫 실행 때 백업합니다. 다른 드라이브에도 정기적으로 백업하세요.','스토리닷  '+VERSION)
 def app():
     a=QApplication.instance() or QApplication(sys.argv)
     for name in ('NotoSansKR-VF.ttf','NotoSerifKR-VF.ttf','segoeui.ttf','malgun.ttf','malgunbd.ttf','seguiemj.ttf','batang.ttc','gulim.ttc'):

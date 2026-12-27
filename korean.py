@@ -45,13 +45,41 @@ class Hint:
     def end(self):return self.start+len(self.raw)
     @property
     def actionable(self):return bool(self.fix and self.fix!=self.raw)
+    def after_edit(self,edited):
+        if self.end<=edited.start:return self
+        if self.start<edited.end:return None
+        offset=len(edited.fix)-len(edited.raw)
+        return Hint(self.start+offset,self.raw,self.fix,self.kind,self.reason) if offset else self
 
 RULES=[
 ('어의없','어이없'),('어의 없','어이없'),('안녕하새요','안녕하세요'),('왠일','웬일'),('웬지','왠지'),('몇일','며칠'),('되요','돼요'),('됬','됐'),('되었었었','되었었'),('돼었다','되었다'),('됀','된'),('할께','할게'),('갈께','갈게'),('볼께','볼게'),('할수있','할 수 있'),('할수없','할 수 없'),('할수 있','할 수 있'),('할수 없','할 수 없'),('할 수있','할 수 있'),('할 수없','할 수 없'),('할것 같','할 것 같'),('수 밖에','수밖에'),('안되요','안 돼요'),('오랫만','오랜만'),('어떻해','어떡해'),('뵈요','봬요'),('뵙겠읍','뵙겠습'),('있읍니다','있습니다'),('없읍니다','없습니다'),('알겠읍','알겠습'),('어떡게','어떻게'),('곰곰히','곰곰이'),('깨끗히','깨끗이'),('반듯이 해야','반드시 해야'),('도데체','도대체'),('서슴치','서슴지'),('금새 돌아','금세 돌아'),('설겆이','설거지'),('댓가','대가'),('역활','역할'),('무었','무엇'),('건들이다','건드리다'),('일일히','일일이'),('사겨','사귀어'),('않되','안 되'),('않돼','안 돼'),('아니예요','아니에요'),('뭐에요','뭐예요'),('몇 년전','몇 년 전'),('그럴리가','그럴 리가'),('할때','할 때'),('그때 부터','그때부터'),('되버','돼 버'),('희안','희한'),('않이','아니'),('않된다','안 된다'),('찾아 뵙','찾아뵙')]
 RULES.sort(key=lambda x:-len(x[0]))
+EXCLUDE='제안 제외'
+
+@lru_cache(maxsize=1024)
+def suggestion_key(raw,fix):
+    # Kiwi attaches particles to the suggested word. Keep the split itself
+    # significant, and never remove a syllable from a three-syllable name.
+    if ' ' in fix and fix.replace(' ','')==raw and re.fullmatch('[가-힣]+',raw):
+        limit=min(len(raw)-3,len(fix)-fix.rfind(' ')-2,10)
+        for n in range(limit,0,-1):
+            if TAIL.fullmatch(raw[-n:]):
+                return raw[:-n],fix[:-n]
+    return raw,fix
+
+def exclusions(cards):
+    return {suggestion_key(c['name'],c['detail']) for c in cards
+            if c['kind']=='사전' and c.get('status')==EXCLUDE and c.get('detail')}
+
+def allowed_hints(rows,cards):
+    blocked=exclusions(cards)
+    if not blocked:return rows
+    return [h for h in rows if not h.actionable or suggestion_key(h.raw,h.fix) not in blocked]
+
 def protected(text,cards,dialog=False):
     spans=[]
     for c in cards:
+        if c['kind']=='메모':continue  # Extracted sentences are not dictionary entries.
         if c['kind']=='사전' and c['status']!='보호':continue
         for w in aliases(c):
             if w:spans.extend(m.span() for m in re.finditer(re.escape(w),text))
@@ -60,8 +88,9 @@ def protected(text,cards,dialog=False):
     for pat in patterns:spans.extend(m.span() for m in re.finditer(pat,text))
     return spans
 def hints(text,cards,dialog=False,style=True):
-    taken=protected(text,cards,dialog);out=[]
+    taken=protected(text,cards,dialog);out=[];blocked=exclusions(cards)
     def add(start,word,fix,kind,why):
+        if blocked and fix and suggestion_key(word,fix) in blocked:return
         end=start+len(word)
         if any(x<end and start<y for x,y in taken):return
         out.append(Hint(start,word,fix,kind,why));taken.append((start,end))
@@ -105,8 +134,8 @@ def hints(text,cards,dialog=False,style=True):
         for m in re.finditer('['+re.escape(op+cl)+']',text):
             if m[0]==cl and stack:stack.pop()
             elif m[0]==op:stack.append(m.start())
-            else:out.append(Hint(m.start(),cl,'','문장부호',op+' 기호가 없습니다'))
-        for i in stack:out.append(Hint(i,op,'','문장부호',cl+' 기호를 확인하세요'))
+            else:out.append(Hint(m.start(),cl,'','문장부호',f'{cl} 앞에 여는 기호({op})가 있는지 확인하세요.'))
+        for i in stack:out.append(Hint(i,op,'','문장부호',f'{op} 뒤에 닫는 기호({cl})가 있는지 확인하세요.'))
     if style:
         for m in re.finditer(r'[^.!?。\n]{100,}',text):add(m.start(),m[0][:14],'','문장 길이','100자 이상 이어진 문장')
         window=defaultdict(list)
@@ -153,7 +182,7 @@ def deep(text,cards,dialog):
             i=m.start()+start
             if not any(a<i+len(old) and i<b for a,b in skip):
                 out.append(Hint(i,old,new,typ,'Kiwi 분석 결과를 문맥과 대조하세요'))
-    return out
+    return allowed_hints(out,cards)
 def merge(fast,slow):
     out=list(fast)
     for h in slow:

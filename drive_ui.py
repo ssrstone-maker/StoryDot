@@ -76,10 +76,12 @@ class DriveDesk(QObject):
         if soon:
             state='5분 안에 로그인이 만료됩니다. 다시 로그인하세요.\n'+state
             if not conflict and not self.busy and phase!='보류':phase='곧 만료';stamp=''
-        w.cloudBadge.setText('Drive '+phase+(' '+stamp if stamp else ''))
+        w.cloudBadge.setText('Drive 연결' if not c and not info.get('active') and phase=='로그인 필요'
+                             else 'Drive '+phase+(' '+stamp if stamp else ''))
         w.cloudBadge.setToolTip(state+('\n마지막 정상 동기화 '+stamp if stamp else '')+'\n클릭하면 외부 집필 설정을 엽니다.')
         w.cloudNow.setVisible(active)
         w.cloudNow.setEnabled(active and not self.busy and not expired)
+        w.fitWritingHeader()
         if not self.dialog:return
         self.work.setText(w.book['title'][:60])
         self.state.setText(state)

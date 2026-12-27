@@ -226,7 +226,11 @@ class Suite(unittest.TestCase):
         w.themeBtn.click();root.processEvents()
         self.assertFalse(self.s.option('dark'))
         self.assertGreater(w.editor.palette().base().color().lightness(),dark)
-        w.focusMode();w.editor.setFocus();root.processEvents()
+        # Offscreen Qt can leave no active window after the preceding editor closes.
+        # Shortcuts require the target window to be active, even with editor focus.
+        w.focusMode();w.activateWindow();w.editor.setFocus()
+        self.assertTrue(QTest.qWaitForWindowActive(w,1000))
+        root.processEvents()
         QTest.keyClick(w.editor,Qt.Key_D,Qt.ControlModifier|Qt.ShiftModifier)
         self.assertTrue(self.s.option('dark'))
         self.assertEqual(w.editor.toPlainText(),'달빛')

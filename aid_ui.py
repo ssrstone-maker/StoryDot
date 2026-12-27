@@ -28,6 +28,7 @@ class Assistance:
     def initAI(self):
         self.settings=dict(engine=ai.LOCAL,model=str(ai.MODEL) if ai.MODEL.is_file() else '',exe=str(ai.EXE) if ai.EXE.is_file() else '',ollama='qwen3:8b',cpu=False,effort='high',limit=2500,budget=2.)
         self.settings.update(self.store.option('ai',{}));self.running=False
+        self.settings.setdefault('pcEngine',self.settings['engine'] if self.settings['engine'] in (ai.LOCAL,ai.OLLAMA) else '')
         self.aikey=ai.read_key(self.store.home)
         self.aiSessions={};self.aiPending=None;self.aiResult=None
         self.keySaved=bool(self.aikey)
@@ -49,12 +50,26 @@ class Assistance:
         self.keepBtn=btn('메모로 저장',self.keepAI,role='outline')
         self.applyBtn.setEnabled(False);self.keepBtn.setEnabled(False)
         self.mode.currentTextChanged.connect(self.modelChanged);self.modelChanged()
+        self.mode.textActivated.connect(self.rememberPC)
         return panel(col(box(label('집필 도우미','bold'),1,btn('PC AI 간편 설치',self.setupLocal,role='link'),btn('',self.settingsAI,'settings',tip='AI 설정')),self.mode,self.aiInfo,self.task,self.query,self.facts,self.scope,self.sendBtn,(self.aiView,1),self.jumpProof,box(self.applyBtn,self.keepBtn),btn('API 사용 기록',self.logAI,'clock'),pad=15,gap=9),'side')
+    def rememberPC(self,engine):
+        if engine not in (ai.LOCAL,ai.OLLAMA):return
+        settings=dict(self.settings,engine=engine,pcEngine=engine)
+        try:self.store.put('ai',settings)
+        except Exception:
+            self.note('AI 선택을 저장하지 못했습니다. 서재 쓰기 권한을 확인하세요.');return
+        self.settings=settings
+        self.modelChanged()
     def setupLocal(self):
         from local_setup import setup
         setup(self)
     def modelChanged(self):
         m=self.mode.currentText()
+        if hasattr(self,'paidConsent') and self.paidConsent and self.store.pref(self.bid,'locked',False):
+            self.endPaidIdeas();self.showIdea()
+        if m==ai.OLLAMA:
+            self.aiInfo.setText('이 PC에서 사용  /  '+self.settings['ollama'])
+            return
         if m==ai.PAID and hasattr(self,'bid') and self.store.pref(self.bid,'locked',False):
             self.aiInfo.setText('작품 설정에서 외부 전송을 차단했습니다.');return
         self.aiInfo.setText('실행 전 비용을 확인합니다. 원고 일부가 외부로 전송됩니다.' if m==ai.PAID else '이 PC에서만 처리합니다. 모델을 준비하지 않아도 기본 집필은 가능합니다.')
@@ -93,9 +108,13 @@ class Assistance:
             if remember.isChecked() and secret:ai.save_key(self.store.home,secret)
             elif self.keySaved:ai.save_key(self.store.home,'')
         except Exception as e:return msg(self,str(e))
+        self.endPaidIdeas();self.showIdea()
         self.aikey=secret;self.keySaved=bool(secret and remember.isChecked())
-        self.settings=dict(engine=self.mode.currentText(),exe=exe.text().strip(),model=model.text().strip(),cpu=cpu.isChecked(),ollama=ol.text().strip(),effort=effort.currentText(),limit=limit.value(),budget=budget.value())
+        engine=self.mode.currentText()
+        pc=engine if engine in (ai.LOCAL,ai.OLLAMA) else s['pcEngine']
+        self.settings=dict(engine=engine,pcEngine=pc,exe=exe.text().strip(),model=model.text().strip(),cpu=cpu.isChecked(),ollama=ol.text().strip(),effort=effort.currentText(),limit=limit.value(),budget=budget.value())
         self.store.put('ai',self.settings)
+        self.modelChanged()
     def sharedSpend(self):
         _,profiles=ai.key_paths(self.store.home)
         if not profiles:return ''

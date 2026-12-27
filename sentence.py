@@ -30,6 +30,10 @@ def sentence_at(line, pos):
 
 # Each transformation is optional. Avoid silently recasting an entire paragraph.
 RULES = [
+    (r'(?<!\w)계속해서 (?=\S)', '계속 ', '간결하게', '같은 뜻을 짧게 전해 다음 동작으로 바로 넘어가요.'),
+    (r'(?<!\w)그제서야(?= |$)', '그제야', '맞춤법', '뒤늦게 일이 일어났다는 뜻의 표준 표현이에요.'),
+    (r'(?<!\w)(할|될|갈|올|볼|들을|있을|없을) 것 같았다(?=[.!?… ”」"]|$)', r'\1 듯했다', '간결하게', '추측을 짧게 표현하면 서술이 한결 담담해져요.'),
+    (r'(?<!\w)(어쩔|할) 수가 없었다(?=[.!?… ”」"]|$)', r'\1 수 없었다', '간결하게', '강조를 덜고 담담하게 읽는 표현이에요.'),
     (r'할 수밖에 없는 상황이었다', '할 수밖에 없었다', '간결하게', '상황 설명을 줄이고 선택의 여지가 없었다는 점을 살렸어요.'),
     (r'다는 사실을 (알았다|깨달았다|알아챘다)', r'다는 걸 \1', '자연스럽게', '딱딱한 설명을 덜어 인물의 생각에 가깝게 읽혀요.'),
     (r'(?<!\w)(?:천천히 한 걸음씩|한 걸음씩 천천히)(?= )', '한 걸음씩', '간결하게', '걸음의 속도는 한 번만 짚어도 전달돼요.'),
@@ -90,6 +94,7 @@ def suggestions(text, previous='', cards=(), skip_dialog=False):
     if m:offer('호흡 조절',m[1]+', '+m[2],'첫마디에 짧은 쉼을 두어 다음 말에 힘을 실어요.')
     return ideas[:5]
 
+NO_RULE=('기본 추천에 맞는 표현이 없어요.', '내 PC AI로 한 번 검토하거나 AI 자동을 켜세요.')
 def guidance(text,previous):
     """An editorial question, never an insertable sentence."""
     if re.search(r'[가-힣](을|를)$',text):
@@ -106,18 +111,19 @@ def guidance(text,previous):
         return f'{len(text)}자 문장이에요. 한 번 끊어 읽어 보세요.', '행동의 주체가 바뀌거나 시간이 넘어가는 지점을 찾아보세요.'
     if text.endswith('?'):
         return '이 질문에 바로 답이 필요한가요?', '대답 전에 짧은 침묵이나 시선을 넣으면 긴장감을 늦게 풀 수 있어요.'
-    return '다른 표현이 필요하면 내 PC AI를 눌러 보세요.', '앞뒤 문맥을 참고해 이 문장만 다듬습니다.'
+    if len(text)<=32 and re.search(r'[가-힣]다[.!]?$',text):
+        if re.search(r'[가-힣][을를] ',text):
+            return '행동을 짧게 보여 주는 문장이에요.', '속도감을 살리려면 그대로 두고, 동작을 강조하려면 마지막 동사에 힘을 실어 보세요.'
+        return '짧은 문장으로 장면을 끊었어요.', '여운을 주려면 여기서 단락을 나누고, 흐름을 잇고 싶다면 다음 문장과 함께 읽어 보세요.'
+    return NO_RULE
 
 def prompt_for(text, before, after):
-    return ('한국어 웹소설의 한 문장을 퇴고해 줘. 대상만 바꾸고 앞뒤 원고는 참고만 해. '
-            '사건, 시점, 시제, 인물 이름, 부정, 말투, 따옴표와 숫자를 보존해. '
-            '대상의 주어와 목적어는 수식어 및 조사까지 통째로 유지해. 앞뒤 문맥의 명사나 사건을 가져오지 마. '
-            '관형어를 뒤의 명사에서 떼지 마. 조사가 뒤의 서술어와 호응하는지 먼저 확인해. '
-            '없던 사실이나 감정은 넣지 마. 미완성 문장은 자연스럽게 짧게 마무리해도 돼. '
-            '완성된 문장은 마지막 서술어의 시제와 종결어미를 온전히 유지해. 어미를 잘라서 대안을 만들지 마. '
-            '첫 대안은 어순을 유지하며 표현 하나만 자연스럽게 다듬어. 둘째는 어순, 셋째는 호흡을 바꿔 봐. 좋은 대안이 없으면 개수를 줄여. 원문과 똑같이 쓰지 마. '
-            'JSON 형식은 {"ideas":[{"result":"추천 문장만","reason":"표현 효과를 한 줄로"}]} 형식만 써.\n'
-            +json.dumps({'참고용 앞 문맥':before[-350:],'참고용 뒤 문맥':after[:170],'수정할 대상 한 문장':text},ensure_ascii=False))
+    return ('한국어 소설 퇴고 작업. 대상 문장에 대한 서로 다른 대안 세 개를 제안해. '
+            '1. 서술어를 문맥에 맞는 유의어로 바꾸기 2. 부사나 수식어의 위치 조정 3. 덜어내거나 풀어 쓰기. '
+            '같은 사건과 인물, 주어와 목적어 순서, 조사, 숫자, 부정, 시제와 마지막 어미를 유지해. '
+            '앞뒤 문장은 참고만 해. 대상에 없는 사실이나 감정을 덧붙이지 마. '
+            '원문과 똑같은 후보는 빼고 {"ideas":[{"result":"수정한 문장"}]} 형태로 답해.\n'
+            +json.dumps({'앞':before[-350:],'뒤':after[:170],'대상':text},ensure_ascii=False))
 
 def ending(tokens):
     # Inspect the final predicate, ignoring closing quotes, punctuation and emoji.
@@ -128,20 +134,23 @@ def ending(tokens):
     if tag!='EF':return tag,()
     j=i
     while j>0 and tokens[j-1].tag=='EP':j-=1
-    return tag,tuple(t.form for t in tokens[j:i])
+    return tag,tuple(t.form for t in tokens[j:i+1])
 
 def anchors(s):
     tokens=ko.engine().tokenize(s)
     # Keep named entities, case-marked arguments, numerical facts and negation.
-    fixed=[]
+    fixed=[];roles=[]
     for n,t in enumerate(tokens):
+        if t.form=='지' and t.tag=='VX' and n>=2 and tokens[n-1].form=='어' and tokens[n-2].tag.startswith('VV'):
+            roles.append('passive')
         if t.tag in ('NNP','SN','SL','SH') or t.form in ('안','못','않','없','아니','말'):
             fixed.append(t.form)
         if n and t.tag in ('JKO','JKS','JX') and t.form in ('을','를','이','가','은','는'):
             fixed.append(tokens[n-1].form+t.form)
+            if tokens[n-1].tag.startswith('N'):roles.append('object' if t.tag=='JKO' else 'subject')
     for m in re.finditer(r'[가-힣]+지\s+(?:않|못하)(?:은|는|던|ㄴ|을|았던|았을)\s+[가-힣]+',s):
         fixed.append(m[0])
-    return sorted(fixed),re.findall('[“”「」『』"]',s),ending(tokens)
+    return sorted(fixed),re.findall('[“”「」『』"]',s),ending(tokens),roles
 
 def read_ideas(content, original):
     try:
@@ -156,7 +165,10 @@ def read_ideas(content, original):
         try:idea=read_idea(row,original,keep)
         except ValueError:continue
         if idea and idea.text not in [i.text for i in result]:result.append(idea)
-    if not result:raise ValueError('원문과 같거나 주요 표현, 시제, 종결어미를 유지하지 못해 후보를 제외했어요.')
+    if not result:
+        if not rows or all(isinstance(r,dict) and str(r.get('result','')).strip()==original for r in rows):
+            raise ValueError('PC AI가 원문과 다른 표현을 제안하지 않았어요.')
+        raise ValueError('원문의 의미나 어순을 지킨 PC AI 후보가 없어요.')
     return result
 
 def read_idea(data, original, keep):
@@ -172,7 +184,7 @@ def read_idea(data, original, keep):
         raise ValueError('서술어가 끝나지 않은 후보입니다.')
     if keep[2][0]=='EF' and candidate[2]!=keep[2]:
         raise ValueError('원문의 시제 또는 종결어미가 유지되지 않았습니다.')
-    if keep[:2]!=candidate[:2]:
+    if keep[:2]!=candidate[:2] or keep[3]!=candidate[3]:
         raise ValueError('이름이나 대상, 수치, 부정 표현 등이 달라질 수 있어 AI 제안을 제외했어요.')
     return Idea('내 PC AI',text,why or '앞뒤 문맥을 참고한 대안이에요. 뜻과 말투를 확인해 주세요.')
 

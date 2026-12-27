@@ -7,6 +7,8 @@ target.parent.mkdir(exist_ok=True)
 sources=['drive_api.py','drive_sync.py','drive_ui.py','Google Drive 연습.cmd','외부 집필 안내.txt','phone_ui.py','phone_server.py','phone_sync.py','phone.html','phone.js','휴대폰 연결 안내.txt','휴대폰 연결 연습.cmd','studio.py','studio_data.py','studio_publish.py','studio_records.py','studio_review.py','studio_widgets.py','narrate.ps1','작가 도구 안내.txt','app.py','forest.py','library_ui.py','ui.py','aid_ui.py','writer_ai.py','korean.py','sentence.py','sentence_ui.py','drop.svg','drop-dark.svg','스토리닷 실행.cmd','사용 안내.txt','distribution.json']
 sources.extend(['local_setup.py','guides.py','archives.py','public_login.py','일반 계정 별도 서재.cmd'])
 sources.append('safety.py')
+sources.append('memo_organizer.py')
+sources.append('writing_view.py')
 with zipfile.ZipFile(target,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=4) as zip:
     files=[Path(s) for s in sources]+sorted(p for root in ['runtime','licenses'] for p in Path(root).rglob('*') if p.is_file())
     for p in files:

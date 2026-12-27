@@ -31,6 +31,7 @@ PATHS={
 'copy':'M8 8H20V21H8ZM4 16V3H16','close':'M6 6L18 18M6 18L18 6',
 'folder':'M2 5H10L12 8H22V20H2Z','list':'M4 6H5M9 6H21M4 12H5M9 12H21M4 18H5M9 18H21',
 'mark':'M6 3H18V21L12 17L6 21Z'}
+PATHS['locate']='M20 10C20 15 12 22 12 22S4 15 4 10A8 8 0 0 1 20 10ZM15 10A3 3 0 1 1 9 10A3 3 0 1 1 15 10'
 def svg(s,size):
     pm=QPixmap(size*2,size*2);pm.fill(Qt.transparent)
     r=QSvgRenderer(s.encode());p=QPainter(pm);r.render(p);p.end();pm.setDevicePixelRatio(2);return pm
@@ -67,6 +68,53 @@ def bookCover(scale=2):
     return pm
 def label(s='',role='',wrap=False):
     l=QLabel(s);l.setTextFormat(Qt.PlainText);l.setWordWrap(wrap);l.setObjectName(role);return l
+def proofWord(word):
+    if word and not word.strip():return f'공백 {len(word)}칸'
+    return word
+
+def proofMarkup(word):
+    import regex
+    # Qt's rich text label clips long, unbroken tokens. Add wrap opportunities
+    # only to the preview, never to the underlying edit or its cursor offsets.
+    def formatRun(m):
+        chars=regex.findall(r'\X',m[0])
+        return html.escape('\u200b'.join(chars) if len(chars)>=9 else m[0])
+    return regex.sub(r'\S+',formatRun,proofWord(word)).replace('\n','<br>')
+
+class ProofPair(QLabel):
+    """Show the actual edit, including invisible changes, without interpreting manuscript markup."""
+    locate=Signal()
+    def __init__(self,h):
+        super().__init__()
+        self.setObjectName('proofPair')
+        self.setWordWrap(True)
+        self.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        self.setTextFormat(Qt.RichText)
+        self.setCursor(Qt.PointingHandCursor)
+        self.original=proofMarkup(h.raw if h.actionable else h.kind)
+        self.suggestion=proofMarkup(h.fix) if h.actionable else ''
+        self.words=(proofWord(h.raw),proofWord(h.fix))
+        self.setAccessibleName(self.words[0]+'에서 '+self.words[1]+' 제안' if h.actionable else h.kind)
+        self.updatePair()
+    def mouseReleaseEvent(self,event):
+        if event.button()==Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.locate.emit();event.accept()
+        else:super().mouseReleaseEvent(event)
+    def updatePair(self):
+        if not self.suggestion:
+            self.setText('<b>'+self.original+'</b>');return
+        arrow=tone('#86847e','#a6a5a0')
+        fix=tone('#116952','#84dbc0')
+        bold=QFont(self.font());bold.setBold(True)
+        needed=self.fontMetrics().horizontalAdvance(self.words[0]+'  →  ')+QFontMetrics(bold).horizontalAdvance(self.words[1])
+        gap='<br>' if needed>self.width() else '&nbsp; '
+        self.setText(f'{self.original}{gap}<span style="color:{arrow}">→</span>&nbsp; <b style="color:{fix}">{self.suggestion}</b>')
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if event.size().width()!=event.oldSize().width():self.updatePair()
+    def changeEvent(self,event):
+        super().changeEvent(event)
+        if event.type()==QEvent.StyleChange and hasattr(self,'original'):self.updatePair()
 def iconlabel(key,n=16,color=INK):
     l=label();l.iconSpec=(key,n,color);l.setPixmap(ico(*l.iconSpec));return l
 def btn(t='',fn=None,key=None,role='flat',tip=None):
@@ -138,8 +186,10 @@ def cursor(w,i,j):
 def font(name,size,b=False):
     f=QFont(name);f.setPixelSize(size);f.setBold(b);return f
 
+def displayScale():
+    return (QApplication.instance().property('viewPercent') or 100)/100
 class ChapterPaint(QStyledItemDelegate):
-    def sizeHint(self,o,i):return QSize(110,35)
+    def sizeHint(self,o,i):return QSize(110,round(35*displayScale()))
     def paint(self,p,o,i):
         p.save()
         r=o.rect.adjusted(0,1,0,-1)
@@ -151,12 +201,12 @@ class ChapterPaint(QStyledItemDelegate):
             p.drawRoundedRect(r,5,5)
         num,title,state,count=i.data(Qt.UserRole+1)
         p.setPen(QColor(tone(RUST,'#ffad87') if on else tone('#827f7a','#a29f99')))
-        p.setFont(font('Segoe UI',12,on))
+        p.setFont(font('Segoe UI',round(12*displayScale()),on))
         number=f'{num:02d}'
         indent=max(32,p.fontMetrics().horizontalAdvance(number)+19)
         align=Qt.AlignLeft|Qt.AlignVCenter
         p.drawText(r.adjusted(9,0,0,0),align,number)
-        p.setFont(font(QApplication.font().family(),13,on))
+        p.setFont(font(QApplication.font().family(),round(13*displayScale()),on))
         p.setPen(QColor(tone('#913821','#ffc3a2') if on else tone('#393733','#dbd8d2')))
         bounds=r.adjusted(indent,0,-21,0)
         p.drawText(bounds,align,p.fontMetrics().elidedText(title or '제목 없음',Qt.ElideRight,bounds.width()))
@@ -214,6 +264,16 @@ QLabel#section{font-size:12px;color:#706e68;font-weight:600}
 QLabel#detail{font-size:13px;color:#48453f}
 QLabel#accent{font-size:12px;font-weight:600;color:#a54026}
 QLabel#badge{color:#486b74;font-size:11px;font-weight:500}
+QLabel#proofPair{color:#42403c;font-size:15px}
+QLabel#proofSummary{color:#585550;font-size:12px;font-weight:600}
+QPushButton#proofMinor{color:#635f59;font-size:12px;font-weight:400;padding:3px 3px}
+QPushButton#proofMinor:hover{color:#25231f;background:#ebe9e4}
+QPushButton#proofLocate{color:#746f68;font-size:11px;font-weight:400;padding:2px 3px}
+QPushButton#proofLocate:hover{background:#ebe9e4;color:#25231f}
+QPushButton#proofApply{color:#105e49;background:#e0f1ea;font-size:12px;font-weight:600;border-radius:5px;padding:4px 10px}
+QPushButton#proofApply:hover{color:#fff;background:#176c55}
+QPushButton#proofApply:pressed{background:#0f503e;color:#fff}
+QPushButton#proofApply:disabled{color:#817f7b;background:#ecebe7}
 QLabel#cloudOn,QLabel#cloudHold{font-size:12px;font-weight:600;border-radius:12px;padding:0 9px}
 QLabel#cloudOn{background:#e1f4ed;color:#10634d}
 QLabel#cloudHold{background:#fff0d7;color:#854407}
@@ -227,6 +287,9 @@ QPushButton#outline{border:1px solid #dedbd6;background:#fff}
 QPushButton#outline:hover{background:#f3f1ed}
 QPushButton#primary{background:#302f2c;color:white;padding:5px 11px}
 QPushButton#primary:hover{background:#514c44}
+QPushButton#create{background:#a64024;color:white;font-weight:600;padding:7px 12px;border-radius:6px;min-height:20px}
+QPushButton#create:hover{background:#8c331d}
+QPushButton#create:disabled{background:#e9e5df;color:#817b73}
 QPushButton#sync{background:#12664f;color:white;font-size:13px;font-weight:700;border-radius:7px;padding:6px 12px;min-height:20px}
 QPushButton#sync:hover{background:#0b523f;color:white}
 QPushButton#sync:pressed{background:#083d31}
@@ -288,6 +351,16 @@ QLabel#muted,QLabel#hint,QLabel#section,QLabel#stat,QPushButton#ref{color:#b3b1a
 QLabel#detail,QTextBrowser#ideaText{color:#e0ddd7}
 QLabel#accent,QLabel#num,QLabel#amber,QPushButton#goal,QPushButton#link{color:#ffab87}
 QLabel#badge{color:#97c6d2}
+QLabel#proofPair{color:#e3e1dc}
+QLabel#proofSummary{color:#d3d0c9}
+QPushButton#proofMinor{color:#c2bfb8}
+QPushButton#proofMinor:hover{background:#393a3e;color:#fff}
+QPushButton#proofLocate{color:#b5b2ac}
+QPushButton#proofLocate:hover{background:#393a3e;color:#fff}
+QPushButton#proofApply{color:#9ae4ca;background:#20443c}
+QPushButton#proofApply:hover{background:#9ae4ca;color:#173f34}
+QPushButton#proofApply:pressed{background:#6dbfa4;color:#102d27}
+QPushButton#proofApply:disabled{color:#a4a29d;background:#35363a}
 QLabel#cloudOn{background:#203f38;color:#9ae2cc}
 QLabel#cloudHold{background:#4b3520;color:#ffcd8b}
 QPushButton{color:#d4d1cb}
@@ -297,6 +370,9 @@ QPushButton:checked{background:#49332b;color:#ffb696}
 QPushButton#outline{background:#292a2e;border-color:#494a50}
 QPushButton#primary{background:#eeeae3;color:#282422}
 QPushButton#primary:hover{background:#fff7ee}
+QPushButton#create{background:#f4ac8e;color:#321c13}
+QPushButton#create:hover{background:#ffc4aa}
+QPushButton#create:disabled{background:#3e3836;color:#b4a39d}
 QPushButton#sync{background:#97d9c7;color:#192622}
 QPushButton#sync:hover{background:#b4ecdc;color:#192622}
 QPushButton#sync:pressed{background:#79bda9}
@@ -319,9 +395,11 @@ QCheckBox::indicator:unchecked{background:#1a1b1e;border:1px solid #77777b;borde
 QProgressBar{background:#414246}
 QProgressBar::chunk{background:#f49771}
 """
-def apply_theme(dark):
+def apply_theme(dark,percent=None):
     from pathlib import Path
+    import re
     app=QApplication.instance()
+    if percent is not None:app.setProperty('viewPercent',percent)
     app.setProperty('night',dark)
     palette=app.style().standardPalette()
     if dark:
@@ -333,7 +411,9 @@ def apply_theme(dark):
         for role,value in roles.items():palette.setColor(getattr(QPalette.ColorRole,role),QColor(value))
     app.setPalette(palette)
     drop=Path(__file__).resolve().with_name('drop-dark.svg' if dark else 'drop.svg')
-    app.setStyleSheet((STYLE+(NIGHT if dark else '')).replace('@drop@',drop.as_posix()))
+    scale=displayScale()
+    sheet=re.sub(r'(font-size:|min-height:)(\d+)px',lambda m:m[1]+str(max(10,round(int(m[2])*scale)))+'px',STYLE+(NIGHT if dark else ''))
+    app.setStyleSheet(sheet.replace('@drop@',drop.as_posix()))
     for widget in app.allWidgets():
         if not hasattr(widget,'iconSpec'):continue
         pix=ico(*widget.iconSpec)

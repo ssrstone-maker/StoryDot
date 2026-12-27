@@ -80,6 +80,10 @@ class LocalRequest:
         finally:conn.close()
 
     def run(self,name,action):
+        if action=='list':
+            try:return ai.ollama_models(self.connect(5))
+            except (OSError,http.client.HTTPException,ValueError,KeyError,TypeError):
+                raise ValueError('Ollama에 연결할 수 없습니다. 설치한 경우 시작 메뉴에서 Ollama를 실행한 뒤 다시 확인하세요.')
         if name not in MODELS:raise ValueError('목록에서 모델을 선택하세요.')
         if not self.installed(name):
             if action!='pull':return None
@@ -99,29 +103,57 @@ def setup(w):
     l.addWidget(label('선택 기능입니다. 기본 집필과 교정은 설치 없이 가능합니다.','muted',True))
     def website():
         if not QDesktopServices.openUrl(QUrl(INSTALL)):msg(d,'브라우저에서 '+INSTALL+' 을 여세요.')
-    l.addLayout(box(label('1    Ollama 설치','accent'),1,btn('공식 다운로드 열기',website,role='outline')))
-    l.addWidget(label('Windows용 OllamaSetup.exe를 받아 기본 위치에 설치하세요. 설치한 분은 시작 메뉴에서 Ollama를 실행한 뒤 이 창으로 돌아오세요.','',True))
+    installer=panel(col(box(label('Ollama 설치','accent'),1,btn('공식 다운로드 열기',website,role='outline')),
+        label('처음 설치한다면 Windows용 OllamaSetup.exe를 기본 위치에 설치하세요.','',True)))
+    l.addWidget(installer);installer.hide()
     l.addWidget(sep())
-    l.addWidget(label('2    내 PC에 둘 모델 한 개 선택','accent'))
+    l.addWidget(label('내 PC 모델','accent'))
     names=list(MODELS);pick=combo(list(MODELS.values()))
-    if w.mode.currentText()==ai.OLLAMA and w.settings['ollama'] in names:pick.setCurrentIndex(names.index(w.settings['ollama']))
+    saved=w.settings['ollama']
+    preferred=w.settings.get('pcEngine')==ai.OLLAMA or w.mode.currentText()==ai.OLLAMA
+    if preferred and saved in names:pick.setCurrentIndex(names.index(saved))
     l.addWidget(pick)
     info=label(diagnosis(names[pick.currentIndex()]),'muted',True)
     pick.currentIndexChanged.connect(lambda i:info.setText(diagnosis(names[i])))
     l.addWidget(info)
-    state=label('먼저 설치 확인을 누르세요.','bold',True)
+    state=label('설치된 모델을 확인하고 있습니다.','bold',True)
     bar=QProgressBar();bar.setFixedHeight(6);bar.setTextVisible(False);bar.hide()
     l.addWidget(state);l.addWidget(bar)
-    check=btn('설치 확인',lambda:start('check'),role='outline')
+    check=btn('설치 확인',lambda:start('list'),role='outline')
     pull=btn('모델 받기',lambda:start('pull'),role='outline')
     cancel=btn('작업 중지',lambda:cancelJob(),role='outline');cancel.hide()
     l.addLayout(box(check,pull,1,cancel))
-    l.addWidget(sep());l.addWidget(label('3    예문으로 확인한 뒤 사용','accent'))
-    l.addWidget(label('“'+SAMPLE+'”\n위 예문만 내 PC에서 처리합니다. 성공하면 AI 보조와 문장 추천에서 이 모델을 사용합니다. 원고와 유료 키는 사용하지 않습니다.','',True))
+    l.addWidget(sep())
+    explanation=label('“'+SAMPLE+'”\n이 예문만 PC에서 처리합니다. 성공하면 AI 보조와 문장 추천에서 이 모델을 사용합니다. 원고와 유료 키는 사용하지 않습니다.','',True)
+    l.addWidget(explanation)
     test=btn('예문 확인 후 사용',lambda:start('test'),role='primary')
     close=btn('닫기',d.reject,role='outline')
-    l.addLayout(box(close,1,test))
+    actions=box(close,1,test)
+    l.addLayout(actions)
     current=None
+    installed=None
+    initial=True
+    def display(*_):
+        name=names[pick.currentIndex()]
+        present=installed is not None and name in installed
+        applied=present and w.settings.get('pcEngine')==ai.OLLAMA and name==w.settings['ollama']
+        pull.setVisible(installed is not None and not present)
+        pull.setEnabled(installed is not None and not present)
+        test.setVisible(present and not applied)
+        explanation.setVisible(present and not applied)
+        reuse.setVisible(applied and w.mode.currentText()!=ai.OLLAMA)
+        close.setText('완료' if applied else '닫기')
+        if applied:
+            where='AI 보조와 문장 추천' if w.mode.currentText()==ai.OLLAMA else '문장 추천'
+            state.setText(name+' 설치 완료  /  '+where+'에 적용 중입니다.')
+        elif present:state.setText(name+' 설치 완료  /  예문 확인 후 사용할 수 있습니다.')
+        elif installed is not None:state.setText('이 모델은 설치되어 있지 않습니다. 필요한 경우에만 모델 받기를 누르세요.')
+    def useSaved():
+        w.rememberPC(ai.OLLAMA)
+        if w.settings['engine']==ai.OLLAMA:w.mode.setCurrentText(ai.OLLAMA)
+        display()
+    reuse=btn('AI 보조에서도 사용',useSaved,role='primary')
+    actions.addWidget(reuse)
     timer=QTimer(d);timer.setInterval(200)
     def stop(*_):
         nonlocal current
@@ -137,34 +169,49 @@ def setup(w):
             caption+=f'   {done/1e6:.1f} / {total/1e6:.1f} MB'
         state.setText(caption)
     def busy(on):
-        for item in (pick,check,pull,test):item.setEnabled(not on)
+        for item in (pick,check,pull,test,reuse):item.setEnabled(not on)
         bar.setVisible(on);cancel.setVisible(on)
     def cancelJob():
-        stop();busy(False);state.setText('요청을 중지했습니다. 이미 받은 파일은 Ollama에 남을 수 있습니다.')
+        stop();busy(False);display();state.setText('요청을 중지했습니다. 설치 확인을 누르면 최신 목록을 불러옵니다.')
     def start(action):
         nonlocal current
         if current:return
         name=names[pick.currentIndex()]
+        if action=='pull' and (installed is None or name in installed):return
         req=current=LocalRequest()
         def finish(result,error):
-            nonlocal current
+            nonlocal current,installed,initial
             if current is not req:return
             current=None;timer.stop();busy(False)
-            if error:state.setText(error)
-            elif result is None:state.setText('Ollama 실행 중 / 이 모델은 아직 없습니다. 모델 받기를 누르세요.')
-            elif action!='test':state.setText('설치 확인 완료 / 예문 확인 후 사용을 누르세요.')
+            if error:
+                if action=='list':installed=None;installer.show()
+                display();state.setText(error);return
+            if action=='list':
+                installed=result
+                installer.hide()
+                if initial and not preferred:
+                    found=[n for n in names if n in installed]
+                    if found:pick.setCurrentIndex(names.index(saved if saved in found else found[0]))
+                initial=False
+                display()
+            elif result is None:
+                installed.discard(name);display()
+            elif action=='pull':
+                installed.add(name);display()
             else:
-                settings=dict(w.settings,engine=ai.OLLAMA,ollama=name)
+                settings=dict(w.settings,engine=ai.OLLAMA,pcEngine=ai.OLLAMA,ollama=name)
                 try:w.store.put('ai',settings)
                 except Exception:
                     state.setText('예문은 확인했지만 설정을 저장하지 못했습니다. 서재의 쓰기 권한을 확인하세요.');return
                 w.settings=settings
                 w.mode.setCurrentText(ai.OLLAMA)
+                w.modelChanged();display()
                 state.setText('사용 준비 완료   /   '+name+'\n응답   '+result.strip()[:90])
                 close.setText('완료')
         busy(True);tick();timer.start()
         try:w.worker(lambda:req.run(name,action),finish)
         except RuntimeError:finish(None,'실행하지 못했습니다. 잠시 후 다시 시도하세요.')
-    pick.currentIndexChanged.connect(lambda *_:state.setText('선택한 모델의 설치 여부를 확인하세요.'))
+    pick.currentIndexChanged.connect(display)
     d.finished.connect(stop)
+    display();start('list')
     d.exec()

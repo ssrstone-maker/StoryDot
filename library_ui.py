@@ -98,16 +98,54 @@ class LibraryUI:
         d.exec()
 
     def newBook(self):
-        self.guide('newBook')
-        name,ok=QInputDialog.getText(self,'새 작품','작품 제목')
-        if ok and name.strip() and self.flush():self.openEp(self.store.newbook(name.strip()))
+        self.startNovel(False)
+    def startNovel(self,welcome):
+        d,l=dialog(self,'작가를 위한 웹소설 집필실' if welcome else '새 소설 쓰기',474)
+        if welcome:
+            d.setObjectName('firstUse')
+            l.itemAt(0).widget().hide()
+            l.addLayout(box(iconlabel('logo',30),label('스토리닷','heading'),1,label(STUDIO,'muted')))
+            l.addWidget(label('어떤 소설을 쓰시겠어요?','brand'))
+            l.addWidget(label('회차별로 원고를 쓰고, 등장인물과 복선을 한곳에서 관리하세요.','',True))
+            l.addWidget(sep())
+        title=field('','소설 제목을 입력하세요')
+        title.setAccessibleName('소설 제목');title.setMinimumHeight(32)
+        l.addWidget(label('소설 제목','bold'))
+        l.addWidget(title)
+        hint=label('제목을 입력하면 빈 1화로 시작합니다. 제목은 나중에 바꿀 수 있습니다.','muted',True)
+        l.addWidget(hint)
+        create=btn('새 소설 쓰기',role='create')
+        create.setDefault(True)
+        def save():
+            name=title.text().strip()
+            if not name:
+                hint.setText('소설 제목을 먼저 입력해 주세요.');title.setFocus();return
+            if not self.flush():return
+            try:ep=self.store.newbook(name)
+            except (OSError,sqlite3.Error):
+                msg(d,'새 소설을 만들지 못했습니다. 저장 공간과 서재 쓰기 권한을 확인하세요.');return
+            d.accept();self.loadSaved(ep);self.editor.setFocus()
+        create.clicked.connect(save)
+        if welcome:
+            l.addWidget(create)
+            l.addWidget(btn('예시 소설 둘러보기' if self.bid==self.store.option('sample') else '현재 작품으로 돌아가기',d.reject,role='outline'))
+            l.addWidget(sep())
+            disable=QCheckBox('첫 사용 안내 끄기')
+            l.addLayout(box(disable,1,label('더보기에서 다시 켤 수 있습니다.','muted')))
+        else:l.addLayout(box(1,btn('취소',d.reject,role='outline'),create))
+        title.setFocus()
+        # The dialog is deleted after exec, so capture the preference on close.
+        disabled=[]
+        if welcome:d.finished.connect(lambda *_:disabled.append(disable.isChecked()))
+        d.exec()
+        return bool(disabled and disabled[0])
     def booksMenu(self):
         self.guide('booksMenu')
         m=QMenu(self)
         for b in self.store.all('select * from books order by id desc'):
             a=m.addAction(b['title'].replace('&','&&'));a.setCheckable(True);a.setChecked(b['id']==self.bid)
             a.triggered.connect(lambda _,i=b['id']:self.resume(i))
-        m.addSeparator();m.addAction('작품 정보',self.bookProfile);m.addAction('새 작품 만들기',self.newBook);m.addAction('집필 목표와 연재 설정',self.bookSettings)
+        m.addSeparator();m.addAction('새 소설 쓰기    Ctrl+Shift+N',self.newBook);m.addAction('작품 정보',self.bookProfile);m.addAction('집필 목표와 연재 설정',self.bookSettings)
         anchor=self.sender() if isinstance(self.sender(),QPushButton) else self.bookBtn
         if not anchor.isVisible():anchor=self.leftSwitch
         m.exec(anchor.mapToGlobal(QPoint(0,anchor.height())))
@@ -334,11 +372,23 @@ class LibraryUI:
         t=area(self.ep['memo'],'다음 장면의 아이디어나 잊지 말아야 할 내용을 적어 두세요.')
         t.setReadOnly(self.readonly);l.addWidget(t);l.addLayout(endrow(d,'닫기' if self.readonly else '저장'))
         if d.exec() and not self.readonly:self.ep['memo']=t.toPlainText();self.flush();self.drawCards()
+    def moveMemo(self,c,restore=False):
+        if not c or c['kind']!='메모' or c['book']!=self.bid:return False
+        if not restore and not ask(self,f"‘{c['name']}’ 메모를 삭제할까요?\n작품 설정 → 전체 → 삭제한 메모에서 복원할 수 있습니다."):return False
+        try:changed=self.store.moveMemo(self.bid,c['id'],restore)
+        except sqlite3.Error:
+            msg(self,'메모를 변경하지 못했습니다. 서재 저장 상태를 확인하세요.');return False
+        self.reindex()
+        self.note(('메모 복원됨' if restore else '메모 삭제됨 / 전체에서 복원 가능') if changed else '메모 목록을 새로 고쳤습니다.')
+        return changed
+    def organizeMemos(self):
+        from memo_organizer import organize
+        organize(self)
     def cardEdit(self,c=None,kind='인물',name='',detail='',change=False):
         self.guide('cardEdit')
         if not self.flush():return
         c=c or {};quote=self.editor.textCursor().selectedText().replace('\u2029','\n')
-        d,l=dialog(self,'설정 변경 기록' if change else '설정 편집' if c else '새 기록',565)
+        d,l=dialog(self,'설정 변경 기록' if change else '설정 편집' if c else '메모 추가' if kind=='메모' else '새 기록',565)
         form=QFormLayout();form.setHorizontalSpacing(16);form.setVerticalSpacing(9);l.addLayout(form)
         types=combo(KINDS);choose(types,c.get('kind',kind))
         title=field(c.get('name',name),'이름 또는 항목 제목');form.addRow('분류',types);form.addRow('이름',title)
@@ -354,15 +404,24 @@ class LibraryUI:
         pin=QCheckBox('집필 화면에 고정');pin.setChecked(bool(c.get('pin')));l.addWidget(pin)
         def refresh(*a):
             k=types.currentText();dic=k=='사전'
-            status.clear();status.addItems(['보호','교정','자동 교체'] if dic else ['진행 중','회수','의도적 미회수','보관'] if k=='복선' else ['사용','보관'])
+            status.clear();status.addItems(['보호','교정','자동 교체',ko.EXCLUDE] if dic else ['진행 중','회수','의도적 미회수','보관'] if k=='복선' else ['사용','보관'])
             choose(status,c.get('status',''))
             for w in (alias,folder,known,since,source,q):form.setRowVisible(w,not dic)
             form.setRowVisible(due,k=='복선')
             form.setRowVisible(status,True);pin.setVisible(not dic)
-            form.labelForField(title).setText('등록 표현' if dic else '이름')
-            form.labelForField(body).setText('바꿀 표현' if dic else '내용')
-            body.setPlaceholderText('보호할 때는 비워 두세요. 자동 교체는 공백이나 Enter를 누를 때 적용됩니다.' if dic else '설정과 기억해야 할 내용을 적어 두세요.')
+            form.labelForField(title).setText('등록 표현' if dic else '제목' if k=='메모' else '이름')
+            if dic:return dictionaryLabels()
+            form.labelForField(body).setText('내용')
+            body.setPlaceholderText('설정과 기억해야 할 내용을 적어 두세요.')
+            if k=='메모' and not c:body.setPlaceholderText('메모를 적으세요. 비워 둔 제목과 폴더는 저장할 때 내용에 맞춰 채웁니다.')
+        def dictionaryLabels(*_):
+            if types.currentText()!='사전':return
+            excluded=status.currentText()==ko.EXCLUDE
+            form.labelForField(body).setText('제외할 제안' if excluded else '바꿀 표현')
+            body.setPlaceholderText('이 작품에서 다시 제안하지 않을 수정안을 입력하세요. 원고는 바뀌지 않습니다.' if excluded else
+                                    '보호할 때는 비워 두세요. 자동 교체는 공백이나 Enter를 누를 때 적용됩니다.')
         refresh();types.currentIndexChanged.connect(refresh)
+        status.currentTextChanged.connect(dictionaryLabels)
         if change:types.setEnabled(False)
         more=[]
         if c and not change and c['kind']!='사전':
@@ -378,30 +437,78 @@ class LibraryUI:
             return
         if not result:return
         k=types.currentText();dic=k=='사전';word=title.text().strip();desc=body.toPlainText().strip()
+        if k=='메모' and desc and not c and (not word or not folder.text().strip()):
+            from memo_organizer import proposals
+            first=proposals(desc,self.usable,False)[0]
+            word=word or first['name']
+            if not folder.text().strip():folder.setText(first['folder'])
         if not word or (dic and status.currentIndex() and (not desc or desc==word)):
             msg(self,'이름과 교체할 표현을 확인하세요.');return
+        if dic and status.currentText()==ko.EXCLUDE:
+            others=[r for r in self.cards if r['id']!=c.get('id')]
+            if ko.suggestion_key(word,desc) in ko.exclusions(others):
+                msg(self,'이 수정안은 이미 교정 사전에서 제외했습니다.');return
         row=dict(kind=k,name=word,detail=desc,aliases=alias.text() if not dic else '',pin=pin.isChecked() and not dic,folder=folder.text(),known=known.text(),
                  source=None if dic else ids[source.currentIndex()],quote='' if dic else q.toPlainText(),due=ids[due.currentIndex()] if k=='복선' else None,
                  since=None if dic else ids[since.currentIndex()],status=status.currentText(),former=c.get('id') if change else c.get('former'))
         self.store.card(self.bid,row,None if change else c.get('id'));self.reindex()
-    def library(self):
-        self.guide('library')
-        d,l=dialog(self,'작품 설정과 사전',680,555)
-        query=field('','이름, 분류 폴더, 별칭, 내용 검색');kind=combo(['모두']+KINDS);kind.setMinimumWidth(108)
+    def library(self,initial='모두'):
+        dictionary=initial=='사전'
+        if not dictionary:self.guide('library')
+        d,l=dialog(self,'교정 사전' if dictionary else '작품 설정과 사전',680,555)
+        trash='삭제한 메모'
+        query=field('','이름, 분류 폴더, 별칭, 내용 검색');kind=combo(['모두']+KINDS+[trash]);kind.setMinimumWidth(134)
+        if dictionary:
+            choose(kind,'사전');query.setPlaceholderText('등록 표현이나 제안 검색')
+            l.addWidget(label('이 작품의 모든 회차에 적용됩니다. 보호는 표현 전체를, 제안 제외는 선택한 수정안만 검사에서 뺍니다.','muted',True))
         ls=QListWidget()
+        def selected(*_):
+            c=data(ls)
+            remove.setVisible(bool(c and c['kind']=='메모' and kind.currentText()!=trash))
+            restore.setVisible(bool(c and c['kind']=='사전' and c['status']==ko.EXCLUDE))
+            editBtn.setEnabled(bool(c))
         def fill(*args):
+            deleted=kind.currentText()==trash
+            editBtn.setText('복원' if deleted else '편집')
+            addBtn.setVisible(not deleted)
             ls.clear()
-            for c in sorted(self.cards,key=lambda x:(x['folder'],x['kind'],x['name'])):
-                if kind.currentIndex() and c['kind']!=kind.currentText():continue
+            records=self.store.cards(self.bid,True) if deleted else self.cards
+            for c in sorted(records,key=lambda x:(x['folder'],x['kind'],x['name'])):
+                if not deleted and kind.currentIndex() and c['kind']!=kind.currentText():continue
                 if query.text().lower() not in ' '.join(str(v) for v in c.values()).lower():continue
                 desc=(c['folder']+'   /   ' if c['folder'] else '')+c['name']
+                if c['kind']=='사전' and c['status']!='보호':desc+='  →  '+c['detail']
                 state=(f"  {c['start']}화부터" if c['start'] else '')+'    '+c['status']
-                item(ls,f"{c['kind']}    {desc}    {state}",c)
+                it=item(ls,f"{c['status']}    {desc}" if dictionary else f"{c['kind']}    {desc}    {state}",c)
+                if c['kind']=='메모':it.setToolTip(c['detail'][:320])
+            selected()
         def edit(*args):
-            if data(ls):self.cardEdit(data(ls));fill()
+            if not data(ls):return
+            if kind.currentText()==trash:self.moveMemo(data(ls),True)
+            else:self.cardEdit(data(ls))
+            fill()
         def add():
             self.cardEdit(kind=kind.currentText() if kind.currentIndex() else '인물');fill()
+        def allowAgain():
+            c=data(ls)
+            if not c or c['kind']!='사전' or c['status']!=ko.EXCLUDE:return
+            try:
+                with self.store.db:
+                    self.store.db.execute('delete from cards where book=? and id=? and kind=? and status=?',
+                                          (self.bid,c['id'],'사전',ko.EXCLUDE))
+            except Exception as exc:
+                msg(d,'제안 제외를 해제하지 못했습니다.\n'+str(exc));return
+            self.reindex();fill()
+        ls.currentItemChanged.connect(selected)
         kind.currentIndexChanged.connect(fill);query.textChanged.connect(fill);ls.itemDoubleClicked.connect(edit)
         def copy():self.copyLore();fill()
-        l.addLayout(box(query,kind));l.addWidget(ls);l.addLayout(box(btn('다른 작품에서 복사',copy,'copy'),btn('새 기록',add,'plus','outline'),btn('편집',edit,'pen'),1,btn('닫기',d.accept,role='primary')))
+        addBtn=btn('사전 등록' if dictionary else '새 기록',add,'plus','outline')
+        editBtn=btn('편집',edit,role='outline')
+        remove=btn('메모 삭제',lambda:self.moveMemo(data(ls)) and fill(),role='link')
+        restore=btn('다시 제안',allowAgain,role='link',tip='선택한 제안 제외를 해제합니다.')
+        if dictionary:l.addWidget(query)
+        else:l.addLayout(box(query,kind,btn('메모 자동 정리',lambda:(self.organizeMemos(),fill()),role='outline')))
+        l.addWidget(ls)
+        extra=[] if dictionary else [btn('다른 작품에서 복사',copy,'copy')]
+        l.addLayout(box(*extra,addBtn,editBtn,remove,restore,1,btn('닫기',d.accept,role='primary')))
         fill();d.exec()

@@ -1,6 +1,6 @@
 # 소스에서 실행하기
 
-집필만 하려면 [공개 베타 배포 페이지](https://github.com/ssrstone-maker/StoryDot/releases/tag/v0.5.0)의 설치판 또는 Windows ZIP을 사용하세요.
+집필만 하려면 [공개 베타 배포 페이지](https://github.com/ssrstone-maker/StoryDot/releases/tag/v0.7.0)의 설치판 또는 Windows ZIP을 사용하세요.
 
 ## Windows PC
 

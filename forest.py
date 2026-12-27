@@ -5,7 +5,7 @@ from xml.sax.saxutils import escape
 from xml.etree import ElementTree as ET
 import regex
 
-VERSION='0.6.0'
+VERSION='0.7.0'
 STUDIO='Small Lizard Studio'
 HOME=Path(os.environ.get('MOONFOREST_HOME',Path(os.environ.get('LOCALAPPDATA',Path.home()))/'MoonForest'))
 STATES=['초고','퇴고','비축','발행']
@@ -80,6 +80,8 @@ class Library(StudioData):
         """)
         if not any(col['name']=='reserved' for col in self.all('pragma table_info(charges)')):
             with self.db:self.db.execute('alter table charges add column reserved REAL')
+        if not any(col['name']=='trashed' for col in self.all('pragma table_info(cards)')):
+            with self.db:self.db.execute('alter table cards add column trashed INTEGER NOT NULL DEFAULT 0')
         if not self.all('select id from books'):self.example()
     def all(self,sql,*p):return [dict(r) for r in self.db.execute(sql,p)]
     def one(self,sql,*p):
@@ -160,8 +162,12 @@ class Library(StudioData):
             a=self.ep(e)
             if status=='발행' or a['state']=='발행':self._snap(a,'발행 원고')
             self.db.execute('update episodes set state=? where id=?',(status,e))
-    def cards(self,b):
-        return self.all('select c.*,s.pos start,f.pos origin,d.pos target from cards c left join episodes s on s.id=c.since left join episodes f on f.id=c.source left join episodes d on d.id=c.due where c.book=? order by c.pin desc,c.id',b)
+    def cards(self,b,trashed=False):
+        return self.all('select c.*,s.pos start,f.pos origin,d.pos target from cards c left join episodes s on s.id=c.since left join episodes f on f.id=c.source left join episodes d on d.id=c.due where c.book=? and c.trashed=? order by c.pin desc,c.id',b,int(trashed))
+    def moveMemo(self,b,i,restore=False):
+        with self.db:
+            return bool(self.db.execute("update cards set trashed=? where book=? and id=? and kind='메모' and trashed=?",
+                                        (int(not restore),b,i,int(restore))).rowcount)
     def card(self,b,fields,i=None):
         keys='kind name aliases detail pin source quote status due folder known since former'.split()
         data={k:v for k,v in fields.items() if k in keys}
@@ -232,6 +238,8 @@ class Library(StudioData):
                     if r['kind'] not in KINDS:raise ValueError('알 수 없는 설정 분류')
                     links[r['id']]=self.db.execute('insert into cards(book,kind,name,aliases,detail,pin,source,quote,status,due,folder,known,since) values(?,?,?,?,?,?,?,?,?,?,?,?,?)',(bid,r['kind'],r['name'],r['aliases'],r['detail'],r['pin'],mapped.get(r['source']),r['quote'],'교정' if r['status']=='자동 교체' else r['status'],mapped.get(r['due']),r['folder'],r['known'],mapped.get(r['since']))).lastrowid
                 for r in cards:
+                    if r['kind']=='메모' and 'trashed' in r.keys() and r['trashed']:
+                        self.db.execute('update cards set trashed=1 where id=?',(links[r['id']],))
                     if r['former'] in links:self.db.execute('update cards set former=? where id=?',(links[r['former']],links[r['id']]))
                 if 'desk' in tables:self.importDesk(con,book_id,bid,mapped,links)
             return eid

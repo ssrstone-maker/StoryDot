@@ -60,7 +60,7 @@ class StudioData:
             for i,old,new,*field in cards:
                 column=field[0] if field else 'name'
                 if column not in ('name','aliases'):raise ValueError('잘못된 변경 항목입니다.')
-                if not self.db.execute(f'update cards set {column}=? where book=? and id=? and {column}=?',(new,b,i,old)).rowcount:
+                if not self.db.execute(f'update cards set {column}=? where book=? and id=? and {column}=? and trashed=0',(new,b,i,old)).rowcount:
                     raise ValueError('설정이 바뀌어 전체 변경을 취소했습니다.')
             if undo:self.db.execute("delete from desk where book=? and kind='batch' and id=?",(b,undo))
             else:self.db.execute("insert into desk(book,kind,stamp,payload) values(?,'batch',?,?)",
