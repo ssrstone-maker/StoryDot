@@ -1,0 +1,14 @@
+runtime/
+cache/
+/dist/
+__pycache__/
+*.sqlite3*
+*.dpapi
+*.log
+*.gguf
+*.env
+*.zip
+*.pyc
+*.key
+/firebase-hosting/public/
+/firebase-hosting/.firebase/

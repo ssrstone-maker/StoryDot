@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#fbfaf7">
+<title>스토리닷 | 모바일 집필실</title>
+<style>
+:root{color-scheme:light dark;--bg:#fbfaf7;--fg:#28251f;--soft:#736f68;--line:#e5e1dc;--accent:#b44620;--card:#f3eee6;--ok:#236e5c}
+@media(prefers-color-scheme:dark){:root{--bg:#1e1e1f;--fg:#eeeae4;--soft:#bdb5af;--line:#443f3c;--accent:#ffa380;--card:#312c2a;--ok:#87d1ba}}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--fg);max-width:740px;margin:auto;padding:0 20px;font:15px/1.6 system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+[hidden]{display:none!important}header,footer,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{height:60px;justify-content:space-between;border-bottom:1px solid var(--line)}
+strong{font-size:18px;letter-spacing:-.6px}strong i{color:var(--accent);font-style:normal}small,#status,#book{font-size:13px;color:var(--soft)}#status{max-width:72%;text-align:right;color:var(--ok)}#status.warn{color:var(--accent)}
+#pair{padding:14vh 6px 0}#code{font:600 42px monospace;letter-spacing:6px;color:var(--accent)}#book{margin:20px 0 5px;color:var(--accent)}
+input,textarea{font:inherit;color:inherit;background:transparent;width:100%;border:0;outline:none;padding:0}
+#title{font-size:23px;font-weight:700;padding-bottom:12px;letter-spacing:-.7px}
+#body{font-size:18px;line-height:1.95;resize:none;flex:1;min-height:136px;padding:3px 0 15px}
+#page{display:flex;flex-direction:column;height:calc(100dvh - 60px);min-height:350px}
+footer{justify-content:space-between;padding:8px 0 max(12px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+button,a{background:var(--card);color:var(--fg);border:0;border-radius:9px;font-size:14px;font-weight:600;padding:11px 13px;cursor:pointer}
+.primary{background:var(--fg);color:var(--bg)}button:disabled{opacity:.5}
+dialog{width:min(94vw,570px);max-height:88dvh;border:none;background:var(--bg);color:var(--fg);border-radius:18px;padding:22px}
+dialog::backdrop{background:#100a046e}h3{margin:0 0 10px}pre,#memo{font:inherit;white-space:pre-wrap;word-break:break-word;max-height:21vh;overflow:auto;padding:10px;background:var(--card);border-radius:8px;margin:4px 0 16px}#warning{color:var(--accent);margin:2px 0 8px;font-size:13px}#tools button{width:100%;margin:4px 0}
+</style></head>
+<body>
+<header><strong>스토리닷<i>.</i></strong><span id="status" role="status">PC 연결 중</span></header>
+<section id="pair"><small>모바일 집필실</small><h2 id="hello">PC에 연결하고 있습니다</h2><div id="code"></div><p id="hint">스토리닷 연결창을 열어 두세요.</p><button id="rescue" hidden>미전송 원고 파일로 저장</button></section>
+<main id="page" hidden>
+<div id="book"></div>
+<input id="title" maxlength="1000" aria-label="회차 제목" placeholder="회차 제목" autocomplete="off">
+<textarea id="body" aria-label="본문" placeholder="첫 문장을 써 보세요." spellcheck="false"></textarea>
+<div id="warning" role="alert"></div>
+<footer><small id="count"></small><div class="row"><button id="more">도구</button><button id="save" class="primary">지금 저장</button></div></footer>
+</main>
+<dialog id="tools"><h3>집필 도구</h3>
+<button id="addnote">현재 문단에 메모</button>
+<button id="new">이 작품에 새 회차 추가</button>
+<button id="export">현재 원고 TXT로 보관</button>
+<button id="previous">직전 초안 TXT로 보관</button>
+<p><small>연결이 끊어지면 같은 브라우저와 PC 주소에서 초안을 찾습니다. 미전송 중에는 탭을 닫지 마세요. 다른 기기나 주소로 옮기기 전에는 TXT로 보관하세요.</small></p>
+<button class="primary" id="back">원고로 돌아가기</button></dialog>
+<dialog id="notes"><h3>문단 메모</h3><pre id="quote"></pre><textarea rows="4" id="memo" placeholder="고칠 내용이나 아이디어" maxlength="30000"></textarea><div class="row"><button id="cancel">닫기</button><button class="primary" id="send">PC에 메모 저장</button></div></dialog>
+<dialog id="diff"><h3>수정한 부분이 겹칩니다</h3><p id="why"></p><small>PC 원고</small><pre id="pc"></pre><small>휴대폰 초안</small><pre id="phone"></pre><div class="row"><button id="takePC">PC 원고 유지</button><button id="takePhone" class="primary">휴대폰 초안 적용</button><button id="copy">초안 TXT 보관</button></div></dialog>
+<script src="/phone.js"></script></body></html>

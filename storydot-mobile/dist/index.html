@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#f9faf8"><meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com https://www.googleapis.com; frame-src https://accounts.google.com; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'self' 'unsafe-inline' https://accounts.google.com; img-src 'self' data: https://*.gstatic.com">
+<title>스토리닷 집필실</title><link rel="manifest" href="app.webmanifest"><link rel="icon" href="mark.svg"><link rel="stylesheet" href="reader.css"></head>
+<body>
+<header><button id="home" disabled aria-label="서재"><img src="mark.svg" width="28" height="28" alt=""><span>스토리닷</span></button>
+<button id="state" disabled aria-live="polite">저장소 확인 중</button>
+<button id="refresh" hidden aria-label="지금 동기화" title="원고를 저장하고 Google Drive와 동기화">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10A8.2 8.2 0 0 0 6 6L3 9M3 4V9H8M4 14A8.2 8.2 0 0 0 18 18L21 15M21 20V15H16"/></svg>
+<span>지금 동기화</span></button></header>
+<aside id="notice" role="alert" hidden></aside>
+<aside id="expiry" role="status" hidden></aside>
+<aside id="rescue" hidden><strong>저장되지 않은 원고가 있습니다</strong>
+<p>임시 원문은 따로 보관했습니다. TXT로 받거나 기기 전용 사본으로 복구하세요. 긴 원고는 여러 회차로 나눕니다.</p>
+<div id="rescueRows"></div></aside>
+<aside id="conflict" hidden><span id="conflictText" role="status"></span><button id="review">충돌 비교</button></aside>
+<main id="shelf" hidden>
+<div class="bar"><h1>내 서재</h1><button id="create" class="solid">새 작품</button></div>
+<section id="google"><div class="bar"><h2>Google Drive</h2><button id="login" disabled>Google로 로그인</button></div>
+<p id="account">PC와 같은 계정으로 로그인하면 연결한 작품을 자동으로 불러옵니다.</p>
+<button id="logout" hidden>연결 종료</button>
+</section>
+<div id="books"></div>
+<p id="offline"></p><details><summary>저장과 복구 안내</summary>
+<p>이 기기에서 만든 작품과 연습용 원고는 여기에만 저장됩니다. PC에서 연결한 작품의 회차 제목과 본문은 Drive와 동기화됩니다. 브라우저를 닫기 전에 저장 상태를 확인하세요. 저장 공간을 정리하면 기기에만 있는 원고는 사라질 수 있습니다.</p>
+<p>서재, Drive 작품의 회차 목록과 집필 화면 오른쪽 위에서 ‘지금 동기화’를 누르면 먼저 기기에 저장한 뒤 연결한 작품의 변경 사항을 주고받습니다. 오프라인일 때는 기기에 저장하고 인터넷에 다시 연결되면 자동으로 동기화합니다.</p>
+<p>같은 탭에서 새로고침하면 유효한 로그인을 복원합니다. 새 탭을 열거나 권한이 만료되면 같은 계정으로 다시 로그인하세요. 다른 사람이 기기를 사용하기 전에는 ‘연결 종료’를 누르세요.</p>
+<p>로그인 화면을 준비하기 위해 Google 로그인 도구를 불러옵니다. 동의 후 스토리닷이 만든 Drive 파일만 동기화합니다. 원고는 브라우저와 본인의 Drive에 저장합니다. 이 기기의 사본은 연결을 종료해도 남습니다. 개인 기기에서만 사용하세요. 기기에서 사본을 지우려면 전송과 백업을 확인하고 이 사이트의 데이터를 삭제하세요. Google 계정의 연결 관리에서 접근 권한을 해제할 수 있습니다.</p>
+<p>로그인하면 현재 계정의 작품과 이전 판본만 내보냅니다. 기기 전용 작품은 아래에서 선택하세요. 로그인 전에는 기기 전용 작품만 내보냅니다. 임시 원고는 위의 복구 메뉴로 따로 보관하세요. 복구본은 이 브라우저에서 계정과 무관하게 보이는 기기 전용 사본입니다. PC용 ZIP과는 형식이 다릅니다. 압축 전 256MiB, 이전 JSON은 128MiB까지입니다.</p>
+<div id="localChoices" hidden></div>
+<button id="backup">전체 서재 내보내기</button> <button id="import">백업 불러오기</button><input hidden type="file" id="file" accept=".json,.gz,.jsonl,application/gzip,application/json">
+</details></main>
+<main id="chapters" hidden><p id="source"></p><div class="bar"><h1 id="work"></h1><button id="add" class="solid">새 회차</button></div><div id="list"></div></main>
+<main id="editor" hidden>
+<div class="bar"><button id="chapter" class="txt"></button><button id="history" class="txt">이전 판본</button></div>
+<input autocomplete="off" id="title" aria-label="회차 제목" placeholder="회차 제목" maxlength="500">
+<textarea id="body" aria-label="본문" placeholder="첫 문장을 시작하세요." spellcheck="false"></textarea>
+<footer><span id="count"></span><button id="split" hidden>나눠 보관</button><button id="txt">TXT 보관</button><button class="solid" id="save">저장</button></footer>
+</main>
+<dialog id="newWork" aria-labelledby="newHeading">
+<form id="newForm">
+<h2 id="newHeading">새 작품</h2>
+<label for="newTitle">작품 제목</label>
+<input id="newTitle" required maxlength="200" placeholder="작품 제목을 입력하세요" autocomplete="off" autofocus>
+<p id="newHint" role="status">이 브라우저에만 저장됩니다. 다른 기기로 옮기려면 서재에서 백업하세요.</p>
+<div class="bar"><button type="button" id="cancelNew">취소</button><button type="submit" class="solid" id="submitNew">작품 만들기</button></div>
+</form></dialog>
+<dialog id="modal" aria-labelledby="heading"><h2 id="heading"></h2><div id="choices"></div><button id="dismiss">닫기</button></dialog>
+<script type="module" src="desk.js"></script></body></html>

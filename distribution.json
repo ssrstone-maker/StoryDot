@@ -1,0 +1,16 @@
+{
+  "PySide6_Essentials-6.8.3-cp39-abi3-win_amd64.whl": "3c0fae5550aff69f2166f46476c36e0ef56ce73d84829eac4559770b0c034b07",
+  "shiboken6-6.8.3-cp39-abi3-win_amd64.whl": "bca3a94513ce9242f7d4bbdca902072a1631888e0aa3a8711a52cc5dbe93588f",
+  "numpy-2.2.6-cp312-cp312-win_amd64.whl": "c1f9540be57940698ed329904db803cf7a402f3fc200bfe599334c9bd84a40b2",
+  "colorama-0.4.6-py2.py3-none-any.whl": "4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6",
+  "kiwipiepy-0.26.0-cp39-abi3-win_amd64.whl": "fbb1610b7757577e329cfc49af90607fd1ec43d888cbee2bc7fc031b1f0eade7",
+  "pyahocorasick-2.3.1-cp312-cp312-win_amd64.whl": "f5cc3c021be241fe9317c5991f8efba2b876e3956691322ad9e55c0d9ff7c599",
+  "regex-2026.12.28-cp312-cp312-win_amd64.whl": "b184d41e38361396c98a050882d495db3c3eed3b816014bc1012f6a6651d6e34",
+  "tqdm-4.70.2-py3-none-any.whl": "5420da0446299e28e4ffacbf567e78f76c304202c830ce2d8333284137ec592e",
+  "kiwipiepy_model-0.26.0.tar.gz": "79d1782ae762dba69e2379b311a705b2babfdb791a766d879800b2e5b534e9d4",
+  "python-3.12.10-embed-amd64.zip": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+  "cffi-2.1.1-cp312-cp312-win_amd64.whl": "f53e442b08449d42821fa4a4fba000095af9f62742a500f978a9f557ec44339a",
+  "cryptography-51.0.1-cp311-abi3-win_amd64.whl": "4cff43c6fde29acf0466adca952a9be5832e08fc4486d2e2bc500578b15c4854",
+  "pycparser-3.12-py3-none-any.whl": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
+  "segno-1.6.6-py3-none-any.whl": "28c7d081ed0cf935e0411293a465efd4d500704072cdb039778a2ab8736190c7"
+}
