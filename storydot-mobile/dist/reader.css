@@ -1,6 +1,9 @@
 *{box-sizing:border-box} :root{color-scheme:light dark;--paper:#fafbf9;--ink:#242824;--soft:#606861;--accent:#a43d22;--line:#dedfd9;--tint:#edefea;--ok:#12664f;--card:#fff;--warn:#ffede1}
 @media(prefers-color-scheme:dark){:root{--paper:#191b1b;--ink:#f4f3f0;--soft:#b7bbb6;--accent:#ffa582;--line:#383e3d;--tint:#2a302f;--ok:#97d9c7;--card:#202423;--warn:#482c23}}
 body{font:1rem/1.65 system-ui,sans-serif;color:var(--ink);background:var(--paper);max-width:780px;margin:auto;padding:0 max(18px,env(safe-area-inset-left));word-break:keep-all;overflow-wrap:anywhere}
+#peer{background:var(--tint);color:var(--soft);display:flex;align-items:center;gap:.5rem;justify-content:space-between;padding:4px 9px;font-size:.83rem;border-radius:8px}
+#peer:has(button:not([hidden])){background:var(--warn);color:var(--ink)}
+#peerHide{white-space:nowrap;color:var(--accent);font-size:inherit;padding:4px;min-height:38px}
 [hidden]{display:none!important}button,input,textarea{color:inherit;font:inherit;background:none;border:none}
 button{cursor:pointer;padding:10px 14px;border-radius:10px;background:var(--tint);font-size:.9rem;font-weight:600;min-height:44px}
 button:disabled{opacity:.6}button:focus-visible{outline:2px solid var(--accent)}button:active{opacity:.7}
@@ -47,3 +50,9 @@ dialog{width:min(92vw,560px);max-height:86dvh;padding:20px;background:var(--card
  #localChoices input{width:auto;min-height:20px}
  #rescueRows button{padding:6px 10px}
  footer:has(#split:not([hidden])){flex-wrap:wrap}
+@media(max-height:440px){
+ #editor{min-height:0}
+ #body{min-height:68px}
+ #editor .bar{margin-top:0}
+ footer{padding-top:4px}
+}

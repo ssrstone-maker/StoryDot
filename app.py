@@ -261,8 +261,12 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety,V
         self.episodeBar=box(self.episode,sep(True),self.stage,self.viewBtn,1,gap=9)
         self.driveBar=box(1,self.cloudBadge,self.cloudNow,gap=9)
         self.writingHeader=box(self.episodeBar,self.driveBar,gap=9)
+        self.peerText=label('','brand',True)
+        self.peerHide=btn('오늘 안 보기',role='link')
+        self.peerBar=panel(box((self.peerText,1),self.peerHide,gap=6))
+        self.peerBar.hide()
         self.article=col(self.writingHeader,
-                         box((self.title,1),self.cloudMode,gap=9),sep(),
+                         box((self.title,1),self.cloudMode,gap=9),self.peerBar,sep(),
                          (self.editor,1),self.pageBar,self.ideaPanel,gap=8,pad=(40,24,40,12))
         return panel(col(self.article,footer,gap=0),'main')
     def setFontStyle(self,*args):
@@ -408,7 +412,7 @@ class Window(QMainWindow,LibraryUI,Assistance,SentenceBar,Studio,Guides,Safety,V
         if self.loading or self.readonly or self.editor.composing:return
         if self.aiResult:self.aiActions()
         self.ver+=1;self.slow=[];self.hints=[]
-        if hasattr(self,'cloud'):self.cloud.edited()
+        if hasattr(self,'cloud'):self.cloud.edited(typing=True)
         self.note('저장 중');self.auto.start();self.recheck.start();self.counts()
     def note(self,s):
         self.saved.setText(s)
@@ -780,6 +784,18 @@ def app():
     tr=QTranslator(a)
     if tr.load('qtbase_ko',QLibraryInfo.path(QLibraryInfo.TranslationsPath)):a.installTranslator(tr)
     return a
+def openWorkspace(home):
+    import archives
+    archives.before_update(home,VERSION)
+    store=Library(home)
+    try:
+        window=Window(store)
+        if store.option('libraryRelease')!=VERSION:store.put('libraryRelease',VERSION)
+        return window
+    except Exception:
+        store.db.close()
+        raise
+
 def main():
     a=app()
     try:HOME.mkdir(parents=True,exist_ok=True)
@@ -793,9 +809,11 @@ def main():
         except OSError:pass
         msg(None,'처리 중 오류가 발생했습니다. 현재 원고를 확인하세요.\n'+t.__name__+' '+frames[-120:])
     sys.excepthook=report
-    try:w=Window(Library())
+    try:w=openWorkspace(HOME)
+    except ValueError as ex:
+        return msg(None,'서재를 열지 못했습니다.\n'+str(ex)+'\n'+str(HOME))
     except (OSError,sqlite3.Error) as ex:
-        return msg(None,'서재를 열지 못했습니다. 파일을 삭제하지 말고 폴더를 복사해 보관한 뒤 권한과 남은 공간을 확인하세요.\n'+str(HOME)+'\n'+type(ex).__name__)
+        return msg(None,'서재 열기 또는 업데이트 전 백업에 실패했습니다. 파일을 삭제하지 말고 폴더를 복사해 보관한 뒤 저장 공간과 쓰기 권한을 확인하세요.\n'+str(HOME)+'\n'+type(ex).__name__)
     w.show()
     if HOME.name=='StoryDotPublic':w.setWindowTitle('일반 계정 별도 서재   /   '+w.windowTitle())
     w.startGuides()

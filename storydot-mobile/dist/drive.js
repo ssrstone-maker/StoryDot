@@ -84,7 +84,7 @@ export function login(){
 async function list(auth,q){
  const rows=[];let token;
  do{
-  const args=new URLSearchParams({q:"trashed=false and 'me' in owners and "+q,spaces:'drive',fields:'nextPageToken,incompleteSearch,files(id,name,appProperties,shared)',pageSize:1000});
+  const args=new URLSearchParams({q:"trashed=false and 'me' in owners and "+q,spaces:'drive',fields:'nextPageToken,incompleteSearch,files(id,name,appProperties,shared,sha256Checksum)',pageSize:1000});
   if(token)args.set('pageToken',token);
   const data=await call(auth,'/drive/v3/files?'+args);
   if(data.incompleteSearch)throw Error('Drive 목록 확인 필요');
@@ -92,6 +92,7 @@ async function list(auth,q){
  }while(token);
  return rows
 }
+const trial=d=>Object.hasOwn(d.appProperties||{},'sdTestRun')||Object.hasOwn(d.appProperties||{},'sdTestRoot');
 export async function catalogue(auth){
  if(unverified){
    const user=(await call(auth,about)).user;
@@ -104,12 +105,35 @@ export async function catalogue(auth){
  const found=new Map();
  const dirs=await list(auth,"mimeType='application/vnd.google-apps.folder'");
  for(const d of dirs){
+   if(trial(d))continue;
    const id=d.appProperties?.storydot;
    if(!/^[a-f0-9]{32}$/.test(id)||!/^[-a-zA-Z0-9_]+$/.test(d.id))continue;
-   if(found.has(id)||d.shared){found.set(id,null);continue}
+   if(found.has(id)||d.shared!==false){found.set(id,null);continue}
    found.set(id,{id,folder:d.id,owner:auth.owner})
  }
  return found
+}
+export async function presence(auth,b,key,ep,edited){
+ if(unverified||!auth||auth.owner!==b.owner||!/^[-\w]+$/.test(b.folder)||!/^[a-f0-9]{32}$/.test(ep))throw Error();
+ const path='/drive/v3/files/'+b.folder+'?fields=appProperties,ownedByMe,shared,trashed,owners(permissionId),mimeType';
+ const f=await call(auth,path);
+ if(trial(f)||!f.ownedByMe||f.shared!==false||f.trashed!==false||f.owners?.[0]?.permissionId!==auth.owner||
+    f.mimeType!=='application/vnd.google-apps.folder'||f.appProperties?.storydot!==b.id||document.hidden)throw Error();
+ const value=[ep,'W',Math.floor(Date.now()/1000),edited].join('|');
+ const r=await call(auth,path,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({appProperties:{[key]:value}})});
+ return r.appProperties
+}
+export function peerState(props,key,ep,now){
+ let msg='';
+ for(const [k,v] of Object.entries(props)){
+  if(k===key||!/^sdLive[a-f0-9]{12}$/.test(k))continue;
+  const [id,type,seen,edit]=String(v).split('|');
+  if(id!==ep||!['P','W'].includes(type)||!(now-seen>=-10&&now-seen<=65))continue;
+  const device=type==='P'?'PC':'다른 웹';
+  if(+edit>0&&+edit<=+seen&&now-edit>=-10&&now-edit<=35)return device+'에서 편집 중';
+  msg=device+'에서 열어 둠'
+ }
+ return msg
 }
 export async function filename(raw){
  const d=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw));
@@ -121,21 +145,40 @@ async function download(auth,id,n){
  if(await filename(raw)!==n)throw Error('판본 확인값이 다릅니다. 동기화를 보류합니다.');
  return raw
 }
-export async function exchange(auth,b,rows,directory){
+async function versionsIn(auth,dir){
+ const files=new Map(),unchecked=new Set();
+ for(const f of await list(auth,"'"+dir+"' in parents")){
+   if(!/^sd1-[0-9a-f]{64}\.json$/.test(f.name))continue;
+   if(files.has(f.name))throw Error('같은 이름의 판본이 여러 개입니다. 파일을 삭제하지 말고 중복을 확인하세요.');
+   if(f.shared!==false)throw Error('Drive 작품 폴더 안의 판본 공유 설정을 확인하세요.');
+   if(f.sha256Checksum&&f.sha256Checksum!==f.name.slice(4,-5))throw Error('Drive 판본의 내용이 바뀌었습니다. 기기 사본을 유지합니다.');
+   if(!f.sha256Checksum)unchecked.add(f.name);
+   files.set(f.name,f.id)
+ }
+ return {files,unchecked}
+}
+export async function exchange(auth,b,rows,directory,checkBeforeSend){
  if(!auth||auth.owner!==b.owner)throw Error('작품을 연결한 계정을 선택하세요.');
  const dir=directory?.get(b.id)?.folder;
- if(dir!==b.folder)throw Error('Drive 폴더가 변경됐습니다.');
- const files=new Map((await list(auth,"'"+dir+"' in parents")).filter(f=>/^sd1-[0-9a-f]{64}\.json$/.test(f.name)).map(f=>[f.name,f.id]));
+ if(!dir||dir!==b.folder)throw Error('Drive 폴더가 변경됐습니다.');
+ const {files,unchecked}=await versionsIn(auth,dir);
  const incoming=[],sent=[],known=new Set(rows.filter(x=>x.sent).map(x=>x.name));
  for(const n of known)if(!files.has(n))throw Error('일부 판본을 찾지 못했습니다. 휴지통을 확인하세요.');
- const missing=[...files].filter(([n])=>!known.has(n));
+ const missing=[...files].filter(([n])=>!known.has(n)||unchecked.has(n));
  for(let i=0;i<missing.length;i+=3){
    if(auth!==signed())throw Error('연결이 종료됐습니다.');
-   incoming.push(...await Promise.all(missing.slice(i,i+3).map(async([name,id])=>({name,raw:await download(auth,id,name),sent:true}))))
+   const verified=await Promise.all(missing.slice(i,i+3).map(async([name,id])=>({name,raw:await download(auth,id,name),sent:true})));
+   incoming.push(...verified.filter(x=>!known.has(x.name)))
  }
- for(const x of rows.filter(x=>!x.sent)){
+ const pending=rows.filter(x=>!x.sent);
+ if(pending.length){
+   checkBeforeSend(incoming);
+   for(const x of pending)if(await filename(x.raw)!==x.name)throw Error('기기 판본 확인값이 다릅니다.');
+ }
+ for(const x of pending){
    const n=x.name;
    if(!files.has(n)){
+     if((await catalogue(auth)).get(b.id)?.folder!==dir||auth!==signed())throw Error('전송 전 작품 폴더와 공유 상태를 확인하세요.');
      const part='sd'+crypto.randomUUID().replaceAll('-','');
      const meta=JSON.stringify({name:n,parents:[dir],mimeType:'application/json'});
      const body=[meta,x.raw].map(text=>'--'+part+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+text+'\r\n').join('')+'--'+part+'--\r\n';
@@ -143,6 +186,12 @@ export async function exchange(auth,b,rows,directory){
      await download(auth,data.id,n);
    }else await download(auth,files.get(n),n);
    sent.push({...x,sent:true});
+ }
+ if(sent.length){
+   const {files:current}=await versionsIn(auth,dir);
+   if([...files].some(([n,id])=>current.get(n)!==id)||sent.some(x=>!current.has(x.name))||
+      (await catalogue(auth)).get(b.id)?.folder!==dir||auth!==signed())
+     throw Error('전송 후 폴더와 파일 상태를 확인하지 못했습니다. 공유 설정을 확인한 뒤 다시 동기화하세요.')
  }
  return incoming.concat(sent)
 }

@@ -1,4 +1,4 @@
-const VERSION='storydot-043-sync';
+const VERSION='storydot-047-drive-folders';
 const pages=['./','reader.css','desk.js','drive.js','app.webmanifest','mark.svg'];
 const urls=pages.map(p=>new URL(p,self.registration.scope).href);
 self.addEventListener('install',e=>e.waitUntil((async()=>{

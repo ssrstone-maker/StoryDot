@@ -9,6 +9,7 @@ sources.extend(['local_setup.py','guides.py','archives.py','public_login.py','Ïù
 sources.append('safety.py')
 sources.append('memo_organizer.py')
 sources.append('writing_view.py')
+sources.extend(['drive_presence.py','drive_folders.py','drive_organize.py'])
 with zipfile.ZipFile(target,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=4) as zip:
     files=[Path(s) for s in sources]+sorted(p for root in ['runtime','licenses'] for p in Path(root).rglob('*') if p.is_file())
     for p in files:

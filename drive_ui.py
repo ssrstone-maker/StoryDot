@@ -5,20 +5,24 @@ from ui import *
 from phone_ui import qr
 from drive_api import Account,authorize,client_settings,DESKTOP_ID
 import public_login
+from drive_presence import Presence
+from drive_organize import Organization
+from drive_folders import storage
 from drive_sync import Shelf,exchange,catalogue,decode
 
 SITE='https://storydot.web.app'
 
-class DriveDesk(QObject):
+class DriveDesk(Organization,QObject):
     def __init__(self,w):
         super().__init__(w)
         self.w=w;self.s=Shelf(w.store);self.a=Account(w.store.home)
         # Old files are scoped to the original OAuth project. Never relabel or re-send them.
         known=w.store.option('driveProvider')
         if not known:
-            legacy=self.a.cfg.get('client_id')==DESKTOP_ID or bool(w.store.one('select 1 from sd_books limit 1'))
+            client=self.a.cfg.get('client_id')
+            legacy=client==DESKTOP_ID or (client!=public_login.CLIENT and bool(w.store.one('select 1 from sd_books limit 1')))
             known='legacy' if legacy else 'public'
-            if legacy:w.store.put('driveProvider',known)
+            if legacy or client==public_login.CLIENT:w.store.put('driveProvider',known)
         self.legacy=known=='legacy'
         if self.a.cfg and self.a.cfg.get('client_id') not in (None,DESKTOP_ID if self.legacy else public_login.CLIENT):
             self.a.cfg={}
@@ -26,12 +30,14 @@ class DriveDesk(QObject):
         w.cloudAction.setText(('기존 외부 집필 (테스트 계정)' if self.legacy else 'Google Drive와 외부 집필')+'    Ctrl+Shift+Y')
         self.dialog=None;self.busy=False;self.pending=None;self.issues={}
         self.due={};self.status={};self.phase={};self.last_ok={};self.lastUrl=None
+        self.peer=Presence(self)
         self.timer=QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(1000)
         self.paint()
     def stop(self):
         self.timer.stop();self.a.cancel.set()
-    def edited(self):
+    def edited(self,typing=False):
         b=self.w.bid
+        if typing:self.peer.change=(b,self.w.eid,int(time.time()))
         if self.a.cfg and self.s.info(b).get('active'):
             if self.phase.get(b) not in ('보류','로그인 확인','로그인 중'):
                 self.phase[b]='전송 대기'
@@ -96,7 +102,11 @@ class DriveDesk(QObject):
         self.now.setVisible(active);self.compare.setVisible(active and conflict)
         for button in self.actions:button.setEnabled(not self.busy)
         self.fetchBtn.setVisible(bool(c))
+        self.recoverBtn.setVisible(bool(c))
         self.fetchBtn.setEnabled(bool(c and not expired and not self.busy))
+        for button in (self.location,self.organizer):
+            button.setVisible(bool(c));button.setEnabled(bool(c and not expired and not self.busy))
+        if c:self.location.setText(self.storageCaption())
         ready=active and bool(info['folder'])
         if expired:
             self.now.setEnabled(False)
@@ -135,12 +145,18 @@ class DriveDesk(QObject):
         self.offline=label('밖에서는 아래 QR로 ‘이 기기 전용’을 열어 쓰고 TXT 보관을 누르세요. 파일을 PC로 옮긴 뒤 더보기 → 가져오기로 새 회차를 만들 수 있습니다. 자동 동기화는 되지 않습니다.','muted',True)
         l.addWidget(self.offline)
         l.addLayout(box(self.account,1,self.release,self.login))
-        l.addWidget(self.fetchBtn)
+        self.recoverBtn=btn('이동 전 사본 보기',self.recoverCopies,role='outline')
+        l.addLayout(box((self.fetchBtn,1),self.recoverBtn))
+        self.location=btn('새 작품 저장 위치',self.chooseLocation,role='outline')
+        self.organizer=btn('기존 작품 정리',lambda:self.organize(True),role='outline')
+        l.addLayout(box((self.location,1),self.organizer))
+        self.folderHint=label('','muted',True);self.folderHint.hide();l.addWidget(self.folderHint)
         l.addWidget(sep());l.addLayout(box(self.work,1,self.connectBtn))
         l.addLayout(box((self.state,1),self.compare,self.now));l.addWidget(sep())
         l.addWidget(self.caption);l.addWidget(self.image);l.addWidget(self.tip)
         l.addLayout(box(btn('외부 집필 안내',lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(__file__).with_name('외부 집필 안내.txt').resolve()))),role='link'),1,btn('닫기',d.accept,role='outline')))
         self.paint();d.show()
+        if self.a.cfg:self.detectFolders()
     def closed(self,*args):
         self.dialog=None;self.lastUrl=None
     def fetchWork(self):
@@ -201,11 +217,12 @@ class DriveDesk(QObject):
             if error:self.phase[b]='로그인 확인'
             self.status[b]=error or ('Drive 동기화 대기' if self.s.info(b).get('active') else '로그인했습니다. 휴대폰에서 쓸 작품만 연결하세요.')
             self.paint()
+            if not error:self.detectFolders()
         self.w.worker(lambda:authorize(settings,self.a.cancel) if self.legacy else public_login.authorize(self.a.cancel),done)
     def logout(self):
         if self.busy or not ask(self.dialog,'이 PC의 모든 작품 동기화를 중지하고 저장한 로그인 정보를 지울까요? Drive와 휴대폰의 사본은 유지됩니다.'):return
         with self.w.store.db:self.w.store.db.execute('update sd_books set active=0')
-        self.a.store({});self.status.clear();self.phase.clear();self.last_ok.clear();self.issues.clear();self.due.clear();self.paint()
+        self.a.store({});self.status.clear();self.phase.clear();self.last_ok.clear();self.issues.clear();self.due.clear();self.folderHint.hide();self.paint()
     def toggle(self):
         if self.busy:return
         b=self.w.bid
@@ -213,7 +230,8 @@ class DriveDesk(QObject):
             if not ask(self.dialog,'이 PC의 동기화를 멈출까요? 아직 보내지 않은 수정은 이 PC에만 남습니다.'):return
             with self.w.store.db:self.w.store.db.execute('update sd_books set active=0 where b=?',(b,))
             self.status.pop(b,None);self.phase.pop(b,None);self.last_ok.pop(b,None);self.issues.pop(b,None);self.due.pop(b,None);self.paint();return
-        if not ask(self.dialog,'현재 작품의 모든 회차 제목과 본문, 작품명과 집필 목표를 내 Google Drive에 저장하고 이후 변경도 동기화할까요?\n\n판본은 읽을 수 있는 파일로 저장됩니다. 폴더를 공유하지 마세요.'):return
+        if not self.s.info(b):return self.chooseLocation(b)
+        if not ask(self.dialog,'이전에 연결한 작품 폴더를 그대로 사용해 다시 동기화할까요?\n판본은 읽을 수 있는 파일입니다. 폴더를 공유하지 마세요.'):return
         if not self.w.flush():return
         try:self.s.link(b,self.a.cfg['owner'])
         except ValueError as e:return msg(self.dialog,str(e))
@@ -225,6 +243,7 @@ class DriveDesk(QObject):
         self.due[b]=-1;self.paint();self.tick()
     def tick(self):
         w=self.w
+        if not w.loading:self.peer.tick()
         warn=self.a.cfg.get('expires_at',float('inf'))-time.time()<=300
         if getattr(self,'warning',False)!=warn:self.warning=warn;self.paint()
         if not self.busy and self.a.cfg.get('expires_at',float('inf'))<=time.time():
@@ -238,7 +257,18 @@ class DriveDesk(QObject):
             self.pending=None;self.busy=False
             try:
                 changed,issues=self.s.finish(b,result);self.issues[b]=issues
-                if changed and w.bid==b:w.loadSaved(w.eid)
+                if changed and w.bid==b:
+                    current=w.store.ep(w.eid)
+                    if w.eid in changed and any(current[k]!=w.ep[k] for k in ('title','body','state')):w.loadSaved(w.eid)
+                    else:
+                        w.ep=current
+                        w.eps=w.store.episodes(b)
+                        with QSignalBlocker(w.chapters):
+                            w.chapters.clear()
+                            for row in w.eps:
+                                w.updateItem(item(w.chapters,'',row['id']),row)
+                                if row['id']==w.eid:w.chapters.setCurrentRow(w.chapters.count()-1)
+                        w.stats();w.reindex()
                 unsent=w.store.one('select 1 from sd_nodes where b=? and sent=0 limit 1',b)
                 self.due[b]=time.monotonic()+(3 if unsent else 20)
                 self.phase[b]='충돌' if issues else '전송 대기' if unsent else '확인'
@@ -251,7 +281,9 @@ class DriveDesk(QObject):
         if not books:return
         b=min(books,key=lambda k:self.due.get(k,0))
         if self.due.get(b,0)>time.monotonic() or not w.flush():return
-        try:task=self.s.prepare(b)
+        try:
+            task=self.s.prepare(b)
+            task['storage']=storage(self.a)
         except Exception as e:self.failed(b,e);return
         self.busy=True;self.phase[b]='동기화 중';self.status[b]='Drive와 동기화 중';self.paint()
         def done(result,error):
@@ -272,7 +304,7 @@ class DriveDesk(QObject):
         ep,tips=self.issues[b][0];g=self.s.graph(b,ep)
         r=w.store.ep(w.store.one('select e from sd_map where ep=?',ep)['e'])
         d,l=dialog(self.dialog,'두 판본 비교  /  '+str(r['pos'])+'화',740)
-        opts=combo(['판본 '+str(i+1)+'   '+g[k]['title'][:30] for i,k in enumerate(tips)])
+        opts=combo(['판본 '+str(i+1)+(' / 발행 잠금' if g[k]['locked'] else '')+'   '+g[k]['title'][:30] for i,k in enumerate(tips)])
         a=area(r['title']+'\n\n'+r['body'],height=300);a.setReadOnly(True)
         other=area();other.setReadOnly(True)
         def display(i):

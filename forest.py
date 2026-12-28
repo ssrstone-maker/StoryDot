@@ -5,7 +5,7 @@ from xml.sax.saxutils import escape
 from xml.etree import ElementTree as ET
 import regex
 
-VERSION='0.7.0'
+VERSION='0.8.0'
 STUDIO='Small Lizard Studio'
 HOME=Path(os.environ.get('MOONFOREST_HOME',Path(os.environ.get('LOCALAPPDATA',Path.home()))/'MoonForest'))
 STATES=['초고','퇴고','비축','발행']

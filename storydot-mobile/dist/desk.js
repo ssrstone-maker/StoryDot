@@ -7,13 +7,46 @@ let db,books=new Map(),nodes=new Map(),active=null,view='shelf',seq=0,dirty=fals
 let ready=false,loggingIn=false,timer,saving=null,network=false,lastError='',lastSync=0,blocked=false;
 let ownsLock=false,transfer=false,creating=false,resolving=false;
 const available=()=>ready&&ownsLock&&!blocked;
+let device=uid().slice(0,12),muted='',peerScope='',peerProps=null,peerAt=0,peerBusy=false,sentEdit=0,peerEdit={};
+try{
+ const saved=localStorage.getItem('storydot.device');
+ if(saved&&/^[0-9a-f]{12}$/.test(saved))device=saved;
+ else localStorage.setItem('storydot.device',device);
+ muted=localStorage.getItem('storydot.muteDay')
+}catch{}
+const peerKey='sdLive'+device,localDay=()=>{const t=new Date();return [t.getFullYear(),t.getMonth()+1,t.getDate()].join('-')};
+$('peerHide').onclick=()=>{muted=localDay();try{localStorage.setItem('storydot.muteDay',muted)}catch{}pulse()};
+async function pulse(){
+ const b=available()&&view==='editor'&&active&&books.get(active.book),auth=drive.signed();
+ const now=Math.floor(Date.now()/1000),linked=b&&!b.local;
+ const scope=linked&&!document.hidden&&navigator.onLine&&auth&&auth.owner===b.owner?b.id+'/'+active.ep:'';
+ if(!scope||peerScope!==scope){peerScope=scope;peerAt=sentEdit=0;peerProps=null}
+ const msg=!linked?'':!peerProps||now<peerAt||now-peerAt>45?'다른 기기 상태 미확인':drive.peerState(peerProps,peerKey,active.ep,now);
+ const alert=msg.endsWith('편집 중')&&muted!==localDay();
+ const text=msg+(alert?' / 이어 쓰기 전 지금 동기화하세요.':'');
+ if($('peerText').textContent!==text)$('peerText').textContent=text;
+ $('peer').hidden=!msg;$('peerHide').hidden=!alert;
+ if(!scope||peerBusy||network||loggingIn)return;
+ const edit=peerEdit.scope===scope&&now>=peerEdit.at&&now-peerEdit.at<=35?peerEdit.at:0;
+ if(now>=peerAt&&now-peerAt<(edit&&!sentEdit?3:15))return;
+ peerBusy=true;peerAt=now;sentEdit=edit;
+ let props=null;
+ try{props=await drive.presence(auth,b,peerKey,active.ep,edit)}catch{}
+ finally{peerBusy=false;if(peerScope===scope&&peerAt===now&&auth===drive.signed())peerProps=props}
+}
 function requireLibrary(){
  if(!available())throw Error('서재가 준비되지 않았습니다. 먼저 연 탭에서 저장 상태를 확인하세요.')
 }
 const date=t=>new Date(t).toLocaleString('ko-KR',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
 const say=(s,bad=false)=>{$('state').textContent=s;$('state').classList.toggle('bad',bad)};
 const warn=s=>{$('notice').textContent=s;$('notice').hidden=!s};
-function fail(e){say('확인 필요',true);warn(e?.message||'저장 상태를 확인하세요. 먼저 TXT로 보관하세요.')}
+function saveError(e){
+ return e?.name==='QuotaExceededError'?'기기 저장 공간이 부족합니다. 탭을 닫기 전에 TXT로 원고를 보관하고 공간을 확보한 뒤 다시 저장하세요.':e?.message||'저장 상태를 확인하세요. 먼저 TXT로 보관하세요.'
+}
+function fail(e){
+ say('확인 필요',true);
+ warn(saveError(e))
+}
 function initDB(){
  return new Promise((ok,no)=>{
   const r=indexedDB.open('storydot-library',1);
@@ -31,12 +64,12 @@ function write(data,insertOnly=false){
  if(!ownsLock||blocked)throw Error('현재 탭의 저장 권한을 확인하세요.');
  return new Promise((ok,no)=>{
   const tx=db.transaction(Object.keys(data),'readwrite',{durability:'strict'});
-  tx.oncomplete=ok;tx.onabort=()=>no(Error('기기 저장 실패. 탭을 닫지 말고 TXT로 보관하세요.'));
+  tx.oncomplete=ok;tx.onabort=()=>no(Error(tx.error?.name==='QuotaExceededError'?saveError(tx.error):'기기 저장 실패. 탭을 닫기 전에 TXT로 원고를 보관하고 다시 저장하세요.'));
   try{for(const [k,list] of Object.entries(data)){
     const store=tx.objectStore(k);
     for(const x of list)insertOnly?store.add(x):store.put(x)
   }}
-  catch(e){tx.abort();no(e)}
+  catch(e){try{tx.abort()}catch{}no(Error(saveError(e)))}
  })
 }
 function decode(x){
@@ -73,7 +106,11 @@ function heads(book,ep,source=nodes){
 }
 function episodes(book){
  const eps=indexOfBook(book).keys();
- return [...eps].map(ep=>heads(book,ep)[0]).sort((a,b)=>a.pos-b.pos||a.at-b.at)
+ return [...eps].map(ep=>heads(book,ep)[0]).sort((a,b)=>a.pos-b.pos||(a.ep<b.ep?-1:a.ep>b.ep?1:0))
+}
+function numberOf(n,list=episodes(n.book)){
+ const i=list.findIndex(x=>x.ep===n.ep);
+ return i<0?n.pos:i+1
 }
 function documentOf(work,book,ep=uid(),pos=1){
  return {schema:1,id:uid(),book,ep,work,pos,prev:[],at:Date.now(),goal:5000,locked:false,title:'',body:''}
@@ -92,6 +129,7 @@ function button(main,sub,action,label='열기'){
 function screen(next){
  requireLibrary();
  view=next;
+ pulse();
  for(const name of ['shelf','editor','chapters'])$(name).hidden=next!==name;
  window.scrollTo(0,0)
 }
@@ -146,7 +184,7 @@ function render(){
  $('conflict').hidden=!target;
  if(target){
    $('conflictText').textContent=current?'수정본이 겹쳐 읽기 전용입니다. 두 판본을 비교하세요.':
-     '수정본 충돌 '+issues.size+'건 / '+books.get(target.book).work.slice(0,28)+' '+target.pos+'화';
+     '수정본 충돌 '+issues.size+'건 / '+books.get(target.book).work.slice(0,28)+' '+numberOf(target)+'화';
    $('review').onclick=async()=>{
      try{
        requireLibrary();await flush();
@@ -174,6 +212,7 @@ function render(){
   else if(lastError)say('동기화 보류',true);
   else if(network)say('Drive 동기화 중');
   else if(unsent)say('기기 저장 / 전송 대기');
+  else if(view==='editor'&&heads(active.book,active.ep)[0]?.id!==active.id)say('새 판본 반영 대기');
   else if(linked.length&&lastSync&&(view==='shelf'||b?.owner===u.owner))say('Drive 확인 '+new Date(lastSync).toTimeString().slice(0,8));
   else if(u&&!linked.length)say("Google 연결됨");
   else if(remote.length)say('기기 저장 / 연결 필요');
@@ -187,11 +226,11 @@ function render(){
     if(!latest)continue;
     const notes=(b.local?'이 기기 전용':'Drive')+' / 총 '+list.length+'화';
     shelf.append(button(b.work,notes,()=>chapters(b.id),'목록'));
-    shelf.append(button(latest.pos+'화  '+(latest.title||'제목 없음'),date(latest.at),()=>open(latest),issues.has(b.id+'/'+latest.ep)?'충돌 확인':'집필하기'))
+    shelf.append(button(numberOf(latest,list)+'화  '+(latest.title||'제목 없음'),date(latest.at),()=>open(latest),issues.has(b.id+'/'+latest.ep)?'충돌 확인':'집필하기'))
   }
  }else if(view==='chapters'&&b){
   $('work').textContent=b.work;$('source').textContent=b.local?'이 기기 전용':'Google Drive';
-  $('list').replaceChildren(...episodes(b.id).map(n=>button(n.pos+'화  '+(n.title||'제목 없음'),date(n.at),()=>open(n),heads(n.book,n.ep).length>1?'충돌 확인':n.locked?'발행본':'집필')))
+  $('list').replaceChildren(...episodes(b.id).map((n,i)=>button((i+1)+'화  '+(n.title||'제목 없음'),date(n.at),()=>open(n),heads(n.book,n.ep).length>1?'충돌 확인':n.locked?'발행본':'집필')))
  }
 }
 function chapters(id){active=episodes(id)[0];screen('chapters');render()}
@@ -210,7 +249,7 @@ function open(n){
  const book=books.get(n.book);
  if(!book.local&&book.owner!==drive.signed()?.owner){screen('shelf');render();return}
  const h=heads(n.book,n.ep);
- active=n;screen('editor');$('chapter').textContent=books.get(n.book).work+' / '+n.pos+'화';
+ active=n;screen('editor');$('chapter').textContent=books.get(n.book).work+' / '+numberOf(n)+'화';
  title.value=n.title;body.value=n.body;body.scrollTop=0;
  title.readOnly=body.readOnly=n.locked||h.length>1;
  $('split').hidden=true;dirty=false;count();render();
@@ -235,20 +274,21 @@ function normalizeEditor(){
 }
 function input(){
  if(!available()||!active||body.readOnly)return;
+ peerEdit={scope:active.book+'/'+active.ep,at:Math.floor(Date.now()/1000)};
  if(!compose)normalizeEditor();
  seq++;dirty=true;say('기기 저장 중');
  const draft={...active,title:title.value,body:body.value};
  try{localStorage.setItem(journalKey(active),JSON.stringify(draft))}catch{warn('임시 저장 공간이 부족합니다. 기기 저장 완료를 확인하세요.')}
  $('split').hidden=!tooLong(draft.body);
  if(!$('split').hidden)warn('회차당 40만 자를 초과했습니다. TXT로 원문을 보관하거나 나눠 보관하세요.');
- clearTimeout(timer);timer=setTimeout(()=>flush().catch(fail),800);
+ clearTimeout(timer);if(!compose)timer=setTimeout(()=>flush().catch(fail),800);
  if(body.value.length<15000)count()
 }
 for(const f of [body,title]){
  f.addEventListener('input',input);
- f.addEventListener('compositionstart',()=>compose=true);
+ f.addEventListener('compositionstart',()=>{compose=true;clearTimeout(timer)});
  f.addEventListener('compositionend',()=>{compose=false;input()});
- f.addEventListener('blur',()=>compose=false)
+ f.addEventListener('blur',()=>{if(compose){compose=false;input()}})
 }
 async function commit(){
  normalizeEditor();
@@ -267,6 +307,7 @@ async function commit(){
 async function flush(){
  requireLibrary();
  while(dirty||saving){
+   if(compose)throw Error('입력 중인 글자를 확정한 후 다시 저장하세요. 임시 원고는 기기에 유지합니다.');
    if(!saving)saving=commit().finally(()=>{saving=null});
    await saving;
  }
@@ -394,6 +435,16 @@ function compare(){
  }
  if(!modal.open)modal.showModal()
 }
+function refreshCurrent(){
+ if(!ready||blocked||view!=='editor'||!active||dirty||saving||compose||modal.open||resolving)return;
+ const b=books.get(active.book);
+ if(!b||b.local||b.owner!==drive.signed()?.owner)return;
+ const tips=heads(b.id,active.ep);
+ if(!tips.length)return;
+ if(tips[0].id!==active.id||body.readOnly!==(tips.length>1||tips[0].locked))open(tips[0]);
+ else{$('chapter').textContent=b.work+' / '+numberOf(active)+'화';count()}
+}
+modal.addEventListener('close',refreshCurrent);
 async function sync(){
  if(!ready||blocked)return;
  if(network||loggingIn||!drive.signed()||compose||modal.open||!navigator.onLine){render();return}
@@ -414,10 +465,20 @@ async function sync(){
    if(auth!==drive.signed())throw Error('다시 로그인하세요.');
    try{
     const rows=[...nodes.values()].filter(x=>x.n.book===b.id);
-    const batch=await drive.exchange(auth,b,rows,directory);
+    const batch=await drive.exchange(auth,b,rows,directory,received=>{
+      const all=new Map(rows.map(x=>[x.id,x]));
+      for(const x of received){
+        const z=decode(x);
+        if(z.n.book!==b.id||(nodes.has(z.id)&&nodes.get(z.id).raw!==z.raw))
+          throw Error('판본이 다른 작품이나 기존 기록과 일치하지 않아 전송을 보류합니다.');
+        if(all.has(z.id)&&all.get(z.id).raw!==z.raw)throw Error('중복된 판본 번호입니다.');
+        all.set(z.id,z)
+      }
+      validateShelf([b],[...all.values()])
+    });
     if(auth!==drive.signed())throw Error('다시 로그인하세요.');
     if(!batch.length&&!rows.length)throw Error('PC에서 첫 판본을 저장한 뒤 다시 동기화하세요.');
-    if(!batch.length)continue;
+    if(!batch.length){if(active?.book===b.id)refreshCurrent();continue}
     const g=new Map(nodes),incoming=[];
     for(const x of batch){
       const z=decode(x);
@@ -437,11 +498,7 @@ async function sync(){
     validateShelf([updated],[...g.values()].filter(x=>x.n.book===b.id));
     await write({nodes:incoming,books:[updated]});
     books.set(b.id,updated);for(const x of incoming)nodes.set(x.id,x);
-    if(view==='editor'&&active.book===b.id&&!dirty&&!saving&&!compose&&!modal.open){
-      const tips=heads(b.id,active.ep);
-      if(tips[0].id!==active.id||body.readOnly!==(tips.length>1||tips[0].locked))open(tips[0]);
-      else{$('chapter').textContent=updated.work+' / '+active.pos+'화';count()}
-    }
+    if(active?.book===b.id)refreshCurrent();
    }catch(e){
      if(auth!==drive.signed()||e.name==='TypeError')throw e;
      warnings.push(e.message||'작품 동기화 보류')
@@ -481,9 +538,14 @@ $('newForm').onsubmit=async e=>{
  finally{creating=false;newTitle.readOnly=$('cancelNew').disabled=$('submitNew').disabled=false}
 };
 bind('add',async()=>{
- const b=books.get(active.book),pos=Math.max(...episodes(b.id).map(n=>n.pos))+1;
- const n=documentOf(b.work,b.id,uid(),pos);n.goal=b.goal||active.goal;n.workRevision=b.workRevision||0;
- const x=await row(n);await write({nodes:[x]},true);nodes.set(x.id,x);open(n);title.focus()
+ if(view!=='chapters'||$('add').disabled)return;
+ $('add').disabled=true;
+ try{
+   const b=books.get(active.book),list=episodes(b.id),pos=Math.max(list.length,...list.map(n=>n.pos))+1;
+   const n=documentOf(b.work,b.id,uid(),pos);n.goal=b.goal||active.goal;n.workRevision=b.workRevision||0;
+   const x=await row(n);await write({nodes:[x]},true);nodes.set(x.id,x);
+   if(view==='chapters'&&active.book===b.id){open(n);title.focus()}else render()
+ }finally{$('add').disabled=false}
 });
 bind('chapter',async()=>{
  await flush();
@@ -676,6 +738,8 @@ async function start(){
   if(drive.signed())sync()
  }
  setInterval(()=>{if(!document.hidden)sync()},18000);
+ setInterval(pulse,1000);
+ for(const event of ['online','offline','visibilitychange'])window.addEventListener(event,pulse);
  setInterval(()=>{if(available()&&!document.hidden){expiryNotice();if(choiceScope&&!drive.signed())render()}},15000);
  $('offline').textContent='오프라인 준비 중';
  try{
